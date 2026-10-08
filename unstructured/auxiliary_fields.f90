@@ -322,6 +322,7 @@ end subroutine calculate_pressures
 subroutine calculate_temperatures(ilin, te, ti, pe, p, ne, nion, ieqsub)
   use math
   use basic
+  use m3dc1_omp
   use m3dc1_nint
   use newvar_mod
   use diagnostics
@@ -336,11 +337,13 @@ subroutine calculate_temperatures(ilin, te, ti, pe, p, ne, nion, ieqsub)
   integer, intent(in) :: ilin    ! 0 = calculate only equilibrium part
   integer, intent(in) :: ieqsub  ! 1 = supplied fields are only perturbed parts
 
-  integer :: numelms, itri, i
+  integer :: numelms, itri, i, init_threads, env_status
+  character(len=16) :: thread_setting
 
   type(field_type) :: te_f, ti_f
 
   vectype, dimension(dofs_per_element) :: dofs_ti, dofs_te
+  vectype, allocatable :: element_dofs(:,:,:)
 
   if(myrank.eq.0 .and. iprint.ge.1) print *, ' Calculating Temperatures'
 
@@ -355,9 +358,26 @@ endif
   ti_f = 0.
 
   numelms = local_elements()
+  allocate(element_dofs(dofs_per_element,2,numelms))
+  init_threads = 1
+#ifdef _OPENMP
+  init_threads = omp_get_max_threads()
+#endif
+  call get_environment_variable('M3DC1_INIT_OMP_THREADS',thread_setting,status=env_status)
+  if(env_status.eq.0) then
+     read(thread_setting,*,iostat=env_status) init_threads
+     if(env_status.ne.0 .or. init_threads.lt.1) init_threads = 1
+  endif
+  if(numelms.gt.0) then
+     call define_element_quadrature(1,int_pts_aux,5)
+     call define_fields(1,0,1,0)
+  endif
+  call nvpl_blas_set_num_threads(1)
+!$omp parallel do num_threads(init_threads) schedule(static) default(shared) &
+!$omp private(itri,i,dofs_te,dofs_ti)
   do itri=1,numelms
      call define_element_quadrature(itri, int_pts_aux, 5)
-     call define_fields(itri, 0, 1, 0, ieqsub)
+     call define_fields(itri, 0, 1, 0, ieqsub, skip_hyper_update=.true.)
 
      call eval_ops(itri, ne, ne179, rfac)
      call eval_ops(itri, nion, n179,  rfac)
@@ -440,10 +460,16 @@ endif
 
      dofs_te = intx2(mu79(:,:,OP_1),temp79a)
      dofs_ti = intx2(mu79(:,:,OP_1),temp79b)
-        
-     call vector_insert_block(te_f%vec,itri,1,dofs_te,VEC_ADD)
-     call vector_insert_block(ti_f%vec,itri,1,dofs_ti,VEC_ADD)
+     element_dofs(:,1,itri) = dofs_te
+     element_dofs(:,2,itri) = dofs_ti
   end do
+!$omp end parallel do
+  call nvpl_blas_set_num_threads(init_threads)
+  do itri=1,numelms
+     call vector_insert_block(te_f%vec,itri,1,element_dofs(:,1,itri),VEC_ADD)
+     call vector_insert_block(ti_f%vec,itri,1,element_dofs(:,2,itri),VEC_ADD)
+  enddo
+  deallocate(element_dofs)
 
   call newvar_solve(te_f%vec, mass_mat_lhs)
   te = te_f
@@ -663,6 +689,7 @@ end subroutine calculate_kprad_totden
 subroutine calculate_auxiliary_fields(ilin)
   use math
   use basic
+  use m3dc1_omp
   use m3dc1_nint
   use newvar_mod
   use diagnostics
@@ -680,10 +707,18 @@ subroutine calculate_auxiliary_fields(ilin)
 
   integer :: def_fields
   integer :: numelms
-  integer :: i, itri, izone
+  integer, parameter :: diagnostic_field_count = 46, batch_elements = 128
+  type diagnostic_vector_ref
+     type(vector_type), pointer :: vec => null()
+  end type diagnostic_vector_ref
+  type(diagnostic_vector_ref) :: output_vectors(diagnostic_field_count)
+  integer :: i, itri, izone, ibegin, iend, islot, init_threads, env_status
+  character(len=16) :: thread_setting
+  logical :: parallel_output
   integer, dimension(MAX_PTS) :: mr
 
   vectype, dimension(dofs_per_element) :: dofs
+  vectype, allocatable :: element_values(:,:,:)
 
   if(myrank.eq.0 .and. iprint.ge.1) print *, ' Calculating diagnostic fields'
 
@@ -749,16 +784,110 @@ subroutine calculate_auxiliary_fields(ilin)
 
   numelms = local_elements()
 
+  init_threads = 1
+#ifdef _OPENMP
+  init_threads = omp_get_max_threads()
+#endif
+  call get_environment_variable('M3DC1_INIT_OMP_THREADS',thread_setting,status=env_status)
+  if(env_status.eq.0) then
+     read(thread_setting,*,iostat=env_status) init_threads
+     if(env_status.ne.0 .or. init_threads.lt.1) init_threads = 1
+  endif
+  ! The optional source, radiation, x-ray, and bootstrap paths retain their
+  ! serial element loop until their helper routines have a separate audit.
+  parallel_output = init_threads.gt.1 .and. ibootstrap.eq.0 .and. ikprad.eq.0 .and. &
+       xray_detector_enabled.eq.0 .and. .not.density_source .and. &
+       .not.momentum_source .and. .not.heat_source .and. .not.rad_source
+  if(myrank.eq.0) print *, 'DIAGNOSTIC_OUTPUT_OMP_THREADS', &
+       merge(init_threads,1,parallel_output)
+  if(parallel_output .and. numelms.gt.0) then
+     allocate(element_values(dofs_per_element,diagnostic_field_count, &
+          min(numelms,batch_elements)))
+     call define_element_quadrature(1,int_pts_aux,5)
+     call define_fields(1,0,1,0)
+  endif
+  ! Keep vector handles separate from field data: workers only fill element_values.
+  if(parallel_output) then
+     output_vectors(1)%vec => mesh_zone%vec
+     output_vectors(2)%vec => torque_density_em%vec
+     output_vectors(3)%vec => torque_density_ntv%vec
+     output_vectors(4)%vec => bdotgradp%vec
+     output_vectors(5)%vec => bdotgradt%vec
+     if(xray_detector_enabled.eq.1) then
+        output_vectors(6)%vec => chord_mask%vec
+     end if
+     output_vectors(7)%vec => mag_reg%vec
+     output_vectors(8)%vec => ef_r%vec
+     output_vectors(9)%vec => ef_phi%vec
+     output_vectors(10)%vec => ef_z%vec
+     output_vectors(11)%vec => ef_par%vec
+     output_vectors(12)%vec => eta_j%vec
+     output_vectors(13)%vec => z_effective%vec
+     if(ikprad.ne.0) then
+        output_vectors(14)%vec => kprad_totden%vec
+     end if
+     if(jadv.eq.0) then
+        output_vectors(15)%vec => psidot%vec
+        output_vectors(16)%vec => veldif%vec
+        output_vectors(17)%vec => eta_jdb%vec
+        output_vectors(18)%vec => bdgp%vec
+        output_vectors(19)%vec => vlbdgp%vec
+     end if
+     if(itemp_plot.eq.1) then
+        output_vectors(20)%vec => vdotgradt%vec
+        output_vectors(21)%vec => adv1%vec
+        output_vectors(22)%vec => adv2%vec
+        output_vectors(23)%vec => adv3%vec
+        output_vectors(24)%vec => deldotq_perp%vec
+        output_vectors(25)%vec => deldotq_par%vec
+        output_vectors(26)%vec => eta_jsq%vec
+        output_vectors(27)%vec => vpar_field%vec
+        output_vectors(28)%vec => f1vplot%vec
+        output_vectors(29)%vec => f1eplot%vec
+        output_vectors(30)%vec => f2vplot%vec
+        output_vectors(31)%vec => f2eplot%vec
+        output_vectors(32)%vec => f3vplot%vec
+        output_vectors(33)%vec => f3eplot%vec
+        output_vectors(34)%vec => jdbobs%vec
+        output_vectors(35)%vec => pot2_field%vec
+     end if
+     if(ibootstrap.ne.0) then
+        output_vectors(36)%vec => Jp_BS_r%vec
+        output_vectors(37)%vec => Jp_BS_phi%vec
+        output_vectors(38)%vec => Jp_BS_z%vec
+        output_vectors(39)%vec => JpdotB%vec
+        output_vectors(40)%vec => JpdotB_dndpsi%vec
+        output_vectors(41)%vec => JpdotB_dtedpsi%vec
+        output_vectors(42)%vec => JpdotB_dtidpsi%vec
+     end if
+     if(ibootstrap.eq.3) then
+        output_vectors(43)%vec => Jbs_L31_field%vec
+        output_vectors(44)%vec => Jbs_L32_field%vec
+        output_vectors(45)%vec => Jbs_L34_field%vec
+        output_vectors(46)%vec => Jbs_alpha_field%vec
+     end if
+  end if
+
+
   ! EM Torque density
-  do itri=1,numelms
+  do ibegin=1,numelms,batch_elements
+     iend = min(numelms,ibegin+batch_elements-1)
+     call nvpl_blas_set_num_threads(1)
+!$omp parallel do if(parallel_output) num_threads(init_threads) schedule(static) default(shared) &
+!$omp private(itri,i,izone,mr,dofs)
+     do itri=ibegin,iend
      call define_element_quadrature(itri, int_pts_aux, 5)
-     call define_fields(itri, def_fields, 1, 0)
+     call define_fields(itri, def_fields, 1, 0, skip_hyper_update=parallel_output)
 
      call get_zone(itri, izone)
 
      temp79a = izone
      dofs = intx2(mu79(:,:,OP_1),temp79a)
-     call vector_insert_block(mesh_zone%vec,itri,1,dofs,VEC_ADD)
+     if(parallel_output) then
+        element_values(:,1,itri-ibegin+1) = dofs
+     else
+        call vector_insert_block(mesh_zone%vec,itri,1,dofs,VEC_ADD)
+     end if
 
      ! magnetic torque_density (ignoring toroidal magnetic pressure gradient)
 #ifdef USECOMPLEX
@@ -787,7 +916,11 @@ subroutine calculate_auxiliary_fields(ilin)
 #endif
      
 #endif
-     call vector_insert_block(torque_density_em%vec,itri,1,dofs,VEC_ADD)
+     if(parallel_output) then
+        element_values(:,2,itri-ibegin+1) = dofs
+     else
+        call vector_insert_block(torque_density_em%vec,itri,1,dofs,VEC_ADD)
+     end if
 
      ! NTV torque_density
      if(amupar.ne.0.) then
@@ -878,7 +1011,11 @@ subroutine calculate_auxiliary_fields(ilin)
      else
         dofs = 0.
      endif
-     call vector_insert_block(torque_density_ntv%vec,itri,1,dofs,VEC_ADD)
+     if(parallel_output) then
+        element_values(:,3,itri-ibegin+1) = dofs
+     else
+        call vector_insert_block(torque_density_ntv%vec,itri,1,dofs,VEC_ADD)
+     end if
 
      ! b dot grad p
      if(ilin.eq.1) then 
@@ -907,7 +1044,11 @@ subroutine calculate_auxiliary_fields(ilin)
 #endif
      end if
 
-     call vector_insert_block(bdotgradp%vec,itri,1,dofs,VEC_ADD)
+     if(parallel_output) then
+        element_values(:,4,itri-ibegin+1) = dofs
+     else
+        call vector_insert_block(bdotgradp%vec,itri,1,dofs,VEC_ADD)
+     end if
 
 
      ! b dot grad T        
@@ -941,7 +1082,11 @@ subroutine calculate_auxiliary_fields(ilin)
         endif
 #endif
      end if
-     call vector_insert_block(bdotgradt%vec,itri,1,dofs,VEC_ADD)
+     if(parallel_output) then
+        element_values(:,5,itri-ibegin+1) = dofs
+     else
+        call vector_insert_block(bdotgradt%vec,itri,1,dofs,VEC_ADD)
+     end if
 
 
      ! x-ray detector signal
@@ -950,7 +1095,11 @@ subroutine calculate_auxiliary_fields(ilin)
              x_79, phi_79, z_79, npoints, &
              xray_theta*pi/180., xray_sigma*pi/180., temp79a)
         dofs = intx2(mu79(:,:,OP_1),temp79a)
-        call vector_insert_block(chord_mask%vec,itri,1,dofs,VEC_ADD)
+        if(parallel_output) then
+           element_values(:,6,itri-ibegin+1) = dofs
+        else
+           call vector_insert_block(chord_mask%vec,itri,1,dofs,VEC_ADD)
+        end if
      end if
 
      ! magnetic_region
@@ -958,119 +1107,235 @@ subroutine calculate_auxiliary_fields(ilin)
           x_79,z_79,mr)
      temp79a = mr
      dofs = intx2(mu79(:,:,OP_1),temp79a)
-     call vector_insert_block(mag_reg%vec,itri,1,dofs,VEC_ADD)
+     if(parallel_output) then
+        element_values(:,7,itri-ibegin+1) = dofs
+     else
+        call vector_insert_block(mag_reg%vec,itri,1,dofs,VEC_ADD)
+     end if
 
      ! electric_field
      call electric_field_r(ilin,temp79a,izone)
      dofs = intx2(mu79(:,:,OP_1),temp79a)
-     call vector_insert_block(ef_r%vec,itri,1,dofs,VEC_ADD)
+     if(parallel_output) then
+        element_values(:,8,itri-ibegin+1) = dofs
+     else
+        call vector_insert_block(ef_r%vec,itri,1,dofs,VEC_ADD)
+     end if
 
      call electric_field_phi(ilin,temp79a,izone)
      if(itor.eq.0) temp79a = temp79a/rzero
      dofs = intx2(mu79(:,:,OP_1),temp79a)
-     call vector_insert_block(ef_phi%vec,itri,1,dofs,VEC_ADD)
+     if(parallel_output) then
+        element_values(:,9,itri-ibegin+1) = dofs
+     else
+        call vector_insert_block(ef_phi%vec,itri,1,dofs,VEC_ADD)
+     end if
 
      call electric_field_z(ilin,temp79a,izone)
      dofs = intx2(mu79(:,:,OP_1),temp79a)
-     call vector_insert_block(ef_z%vec,itri,1,dofs,VEC_ADD)
+     if(parallel_output) then
+        element_values(:,10,itri-ibegin+1) = dofs
+     else
+        call vector_insert_block(ef_z%vec,itri,1,dofs,VEC_ADD)
+     end if
 
      call electric_field_par(ilin,temp79a,izone)
      dofs = intx2(mu79(:,:,OP_1),temp79a)
-     call vector_insert_block(ef_par%vec,itri,1,dofs,VEC_ADD)
+     if(parallel_output) then
+        element_values(:,11,itri-ibegin+1) = dofs
+     else
+        call vector_insert_block(ef_par%vec,itri,1,dofs,VEC_ADD)
+     end if
 
      call electric_field_eta_j(ilin,temp79a)
      dofs = intx2(mu79(:,:,OP_1),temp79a)
-     call vector_insert_block(eta_j%vec,itri,1,dofs,VEC_ADD)
+     if(parallel_output) then
+        element_values(:,12,itri-ibegin+1) = dofs
+     else
+        call vector_insert_block(eta_j%vec,itri,1,dofs,VEC_ADD)
+     end if
 
      call calculate_zeff(itri, temp79a)
      dofs = intx2(mu79(:,:,OP_1),temp79a)
-     call vector_insert_block(z_effective%vec,itri,1,dofs,VEC_ADD)
+     if(parallel_output) then
+        element_values(:,13,itri-ibegin+1) = dofs
+     else
+        call vector_insert_block(z_effective%vec,itri,1,dofs,VEC_ADD)
+     end if
 
      if(ikprad.ne.0) then
         call calculate_kprad_totden(itri, temp79a)
         dofs = intx2(mu79(:,:,OP_1),temp79a)
-        call vector_insert_block(kprad_totden%vec,itri,1,dofs,VEC_ADD)
+        if(parallel_output) then
+           element_values(:,14,itri-ibegin+1) = dofs
+        else
+           call vector_insert_block(kprad_totden%vec,itri,1,dofs,VEC_ADD)
+        end if
      end if
      
      if(jadv.eq.0) then
         call electric_field_psidot(ilin,temp79a)
         dofs = intx2(mu79(:,:,OP_1),temp79a)
-        call vector_insert_block(psidot%vec,itri,1,dofs,VEC_ADD)
+        if(parallel_output) then
+           element_values(:,15,itri-ibegin+1) = dofs
+        else
+           call vector_insert_block(psidot%vec,itri,1,dofs,VEC_ADD)
+        end if
 
         call electric_field_veldif(ilin,temp79a)
         dofs = intx2(mu79(:,:,OP_1),temp79a)
-        call vector_insert_block(veldif%vec,itri,1,dofs,VEC_ADD)
+        if(parallel_output) then
+           element_values(:,16,itri-ibegin+1) = dofs
+        else
+           call vector_insert_block(veldif%vec,itri,1,dofs,VEC_ADD)
+        end if
 
         call ef_eta_jdb(ilin,temp79a)
         dofs = intx2(mu79(:,:,OP_1),temp79a)
-        call vector_insert_block(eta_jdb%vec,itri,1,dofs,VEC_ADD)
+        if(parallel_output) then
+           element_values(:,17,itri-ibegin+1) = dofs
+        else
+           call vector_insert_block(eta_jdb%vec,itri,1,dofs,VEC_ADD)
+        end if
 
         call ef_bdgp(ilin,temp79a)
         dofs = intx2(mu79(:,:,OP_1),temp79a)
-        call vector_insert_block(bdgp%vec,itri,1,dofs,VEC_ADD)
+        if(parallel_output) then
+           element_values(:,18,itri-ibegin+1) = dofs
+        else
+           call vector_insert_block(bdgp%vec,itri,1,dofs,VEC_ADD)
+        end if
 
         call ef_vlbdgp(ilin,temp79a)
         dofs = intx2(mu79(:,:,OP_1),temp79a)
-        call vector_insert_block(vlbdgp%vec,itri,1,dofs,VEC_ADD)
+        if(parallel_output) then
+           element_values(:,19,itri-ibegin+1) = dofs
+        else
+           call vector_insert_block(vlbdgp%vec,itri,1,dofs,VEC_ADD)
+        end if
      endif
 
      if(itemp_plot.eq.1) then
         call advection(temp79a)
         dofs = intx2(mu79(:,:,OP_1),temp79a)
-        call vector_insert_block(vdotgradt%vec,itri,1,dofs,VEC_ADD)
+        if(parallel_output) then
+           element_values(:,20,itri-ibegin+1) = dofs
+        else
+           call vector_insert_block(vdotgradt%vec,itri,1,dofs,VEC_ADD)
+        end if
 
         call advection1(temp79a)
         dofs = intx2(mu79(:,:,OP_1),temp79a)
-        call vector_insert_block(adv1%vec,itri,1,dofs,VEC_ADD)
+        if(parallel_output) then
+           element_values(:,21,itri-ibegin+1) = dofs
+        else
+           call vector_insert_block(adv1%vec,itri,1,dofs,VEC_ADD)
+        end if
 
         call advection2(temp79a)
         dofs = intx2(mu79(:,:,OP_1),temp79a)
-        call vector_insert_block(adv2%vec,itri,1,dofs,VEC_ADD)
+        if(parallel_output) then
+           element_values(:,22,itri-ibegin+1) = dofs
+        else
+           call vector_insert_block(adv2%vec,itri,1,dofs,VEC_ADD)
+        end if
 
         call advection3(temp79a)
         dofs = intx2(mu79(:,:,OP_1),temp79a)
-        call vector_insert_block(adv3%vec,itri,1,dofs,VEC_ADD)
+        if(parallel_output) then
+           element_values(:,23,itri-ibegin+1) = dofs
+        else
+           call vector_insert_block(adv3%vec,itri,1,dofs,VEC_ADD)
+        end if
   
         call hf_perp(dofs)
-        call vector_insert_block(deldotq_perp%vec,itri,1,dofs,VEC_ADD)
+        if(parallel_output) then
+           element_values(:,24,itri-ibegin+1) = dofs
+        else
+           call vector_insert_block(deldotq_perp%vec,itri,1,dofs,VEC_ADD)
+        end if
      
         call hf_par(dofs)
-        call vector_insert_block(deldotq_par%vec,itri,1,dofs,VEC_ADD)
+        if(parallel_output) then
+           element_values(:,25,itri-ibegin+1) = dofs
+        else
+           call vector_insert_block(deldotq_par%vec,itri,1,dofs,VEC_ADD)
+        end if
 
         call ohmic(temp79a)
         dofs = intx2(mu79(:,:,OP_1),temp79a)
-        call vector_insert_block(eta_jsq%vec,itri,1,dofs,VEC_ADD)
+        if(parallel_output) then
+           element_values(:,26,itri-ibegin+1) = dofs
+        else
+           call vector_insert_block(eta_jsq%vec,itri,1,dofs,VEC_ADD)
+        end if
 
         call vpar_get(temp79a)
         dofs = intx2(mu79(:,:,OP_1),temp79a)
-        call vector_insert_block(vpar_field%vec,itri,1,dofs,VEC_ADD)
+        if(parallel_output) then
+           element_values(:,27,itri-ibegin+1) = dofs
+        else
+           call vector_insert_block(vpar_field%vec,itri,1,dofs,VEC_ADD)
+        end if
 
         call f1vplot_sub(dofs)
-        call vector_insert_block(f1vplot%vec,itri,1,dofs,VEC_ADD)
+        if(parallel_output) then
+           element_values(:,28,itri-ibegin+1) = dofs
+        else
+           call vector_insert_block(f1vplot%vec,itri,1,dofs,VEC_ADD)
+        end if
 
         call f1eplot_sub(dofs)
-        call vector_insert_block(f1eplot%vec,itri,1,dofs,VEC_ADD)
+        if(parallel_output) then
+           element_values(:,29,itri-ibegin+1) = dofs
+        else
+           call vector_insert_block(f1eplot%vec,itri,1,dofs,VEC_ADD)
+        end if
 
         call f2vplot_sub(dofs)
-        call vector_insert_block(f2vplot%vec,itri,1,dofs,VEC_ADD)
+        if(parallel_output) then
+           element_values(:,30,itri-ibegin+1) = dofs
+        else
+           call vector_insert_block(f2vplot%vec,itri,1,dofs,VEC_ADD)
+        end if
         sig79 = 0
         if(density_source) call eval_ops(itri, sigma_field, sig79)
         call calculate_sigma_e(itri)
         call f2eplot_sub(dofs)
-        call vector_insert_block(f2eplot%vec,itri,1,dofs,VEC_ADD)
+        if(parallel_output) then
+           element_values(:,31,itri-ibegin+1) = dofs
+        else
+           call vector_insert_block(f2eplot%vec,itri,1,dofs,VEC_ADD)
+        end if
         call calculate_qdfac(itri,qd79)
         call f3vplot_sub(dofs)
-        call vector_insert_block(f3vplot%vec,itri,1,dofs,VEC_ADD)
+        if(parallel_output) then
+           element_values(:,32,itri-ibegin+1) = dofs
+        else
+           call vector_insert_block(f3vplot%vec,itri,1,dofs,VEC_ADD)
+        end if
 
         call f3eplot_sub(dofs)
-        call vector_insert_block(f3eplot%vec,itri,1,dofs,VEC_ADD)
+        if(parallel_output) then
+           element_values(:,33,itri-ibegin+1) = dofs
+        else
+           call vector_insert_block(f3eplot%vec,itri,1,dofs,VEC_ADD)
+        end if
 
         call jdbobs_sub(temp79a)
         dofs = intx2(mu79(:,:,OP_1),temp79a)
-        call vector_insert_block(jdbobs%vec,itri,1,dofs,VEC_ADD)
+        if(parallel_output) then
+           element_values(:,34,itri-ibegin+1) = dofs
+        else
+           call vector_insert_block(jdbobs%vec,itri,1,dofs,VEC_ADD)
+        end if
 
      call potential2(dofs)
-     call vector_insert_block(pot2_field%vec, itri,1,dofs,VEC_ADD)
+     if(parallel_output) then
+        element_values(:,35,itri-ibegin+1) = dofs
+     else
+        call vector_insert_block(pot2_field%vec,itri,1,dofs,VEC_ADD)
+     end if
 
         
      end if  ! on itemp_plot.eq.1
@@ -1098,46 +1363,104 @@ subroutine calculate_auxiliary_fields(ilin)
       
       dofs = -intx4(mu79(:,:,OP_1),ri_79,pst79(:,OP_DZ),temp79a) &
              -intx3(mu79(:,:,OP_1),bfpt79(:,OP_DR),temp79a)
-      call vector_insert_block(Jp_BS_r%vec,itri,1,dofs,VEC_ADD)
+      if(parallel_output) then
+         element_values(:,36,itri-ibegin+1) = dofs
+      else
+         call vector_insert_block(Jp_BS_r%vec,itri,1,dofs,VEC_ADD)
+      end if
     
       
       dofs = intx4(mu79(:,:,OP_1),ri_79,bzt79(:,OP_1),temp79a) 
-      call vector_insert_block(Jp_BS_phi%vec,itri,1,dofs,VEC_ADD)
+      if(parallel_output) then
+         element_values(:,37,itri-ibegin+1) = dofs
+      else
+         call vector_insert_block(Jp_BS_phi%vec,itri,1,dofs,VEC_ADD)
+      end if
       
       
       dofs =  intx4(mu79(:,:,OP_1),ri_79,pst79(:,OP_DR),temp79a) &
              -intx3(mu79(:,:,OP_1),bfpt79(:,OP_DZ),temp79a)
-      call vector_insert_block(Jp_BS_z%vec,itri,1,dofs,VEC_ADD)
+      if(parallel_output) then
+         element_values(:,38,itri-ibegin+1) = dofs
+      else
+         call vector_insert_block(Jp_BS_z%vec,itri,1,dofs,VEC_ADD)
+      end if
 
       
       dofs = intx2(mu79(:,:,OP_1),temp79b) 
-      call vector_insert_block(JpdotB%vec,itri,1,dofs,VEC_ADD)
+      if(parallel_output) then
+         element_values(:,39,itri-ibegin+1) = dofs
+      else
+         call vector_insert_block(JpdotB%vec,itri,1,dofs,VEC_ADD)
+      end if
 
       dofs = intx2(mu79(:,:,OP_1),temp79c) 
-      call vector_insert_block(JpdotB_dndpsi%vec,itri,1,dofs,VEC_ADD)
+      if(parallel_output) then
+         element_values(:,40,itri-ibegin+1) = dofs
+      else
+         call vector_insert_block(JpdotB_dndpsi%vec,itri,1,dofs,VEC_ADD)
+      end if
 
 
       dofs = intx2(mu79(:,:,OP_1),temp79d) 
-      call vector_insert_block(JpdotB_dtedpsi%vec,itri,1,dofs,VEC_ADD)
+      if(parallel_output) then
+         element_values(:,41,itri-ibegin+1) = dofs
+      else
+         call vector_insert_block(JpdotB_dtedpsi%vec,itri,1,dofs,VEC_ADD)
+      end if
 
       dofs = intx2(mu79(:,:,OP_1),temp79e) 
-      call vector_insert_block(JpdotB_dtidpsi%vec,itri,1,dofs,VEC_ADD)
+      if(parallel_output) then
+         element_values(:,42,itri-ibegin+1) = dofs
+      else
+         call vector_insert_block(JpdotB_dtidpsi%vec,itri,1,dofs,VEC_ADD)
+      end if
 
       if(ibootstrap .eq. 3)then
          dofs = intx2(mu79(:,:,OP_1),jbsl3179(:,OP_1)) 
-         call vector_insert_block(Jbs_L31_field%vec,itri,1,dofs,VEC_ADD)
+         if(parallel_output) then
+            element_values(:,43,itri-ibegin+1) = dofs
+         else
+            call vector_insert_block(Jbs_L31_field%vec,itri,1,dofs,VEC_ADD)
+         end if
 
          dofs = intx2(mu79(:,:,OP_1),jbsl3279(:,OP_1)) 
-         call vector_insert_block(Jbs_L32_field%vec,itri,1,dofs,VEC_ADD)
+         if(parallel_output) then
+            element_values(:,44,itri-ibegin+1) = dofs
+         else
+            call vector_insert_block(Jbs_L32_field%vec,itri,1,dofs,VEC_ADD)
+         end if
 
          dofs = intx2(mu79(:,:,OP_1),jbsl3479(:,OP_1)) 
-         call vector_insert_block(Jbs_L34_field%vec,itri,1,dofs,VEC_ADD)
+         if(parallel_output) then
+            element_values(:,45,itri-ibegin+1) = dofs
+         else
+            call vector_insert_block(Jbs_L34_field%vec,itri,1,dofs,VEC_ADD)
+         end if
          
          dofs = intx2(mu79(:,:,OP_1),jbsalpha79(:,OP_1)) 
-         call vector_insert_block(Jbs_alpha_field%vec,itri,1,dofs,VEC_ADD)
+         if(parallel_output) then
+            element_values(:,46,itri-ibegin+1) = dofs
+         else
+            call vector_insert_block(Jbs_alpha_field%vec,itri,1,dofs,VEC_ADD)
+         end if
       endif
      end if
+     end do
+!$omp end parallel do
+     call nvpl_blas_set_num_threads(init_threads)
+     if(parallel_output) then
+        do itri=ibegin,iend
+           do islot=1,diagnostic_field_count
+              if(associated(output_vectors(islot)%vec)) then
+                 call vector_insert_block(output_vectors(islot)%vec,itri,1, &
+                      element_values(:,islot,itri-ibegin+1),VEC_ADD)
+              end if
+           end do
+        end do
+     end if
   end do
+  if(allocated(element_values)) deallocate(element_values)
 
   if(myrank.eq.0 .and. iprint.ge.1) print *, ' before bdotgradp solve'
   call newvar_solve(bdotgradp%vec, mass_mat_lhs)
