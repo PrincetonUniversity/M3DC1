@@ -79,6 +79,7 @@ if(ENABLE_CUDSS)
   endif()
   add_subdirectory(../m3d-c1_preconditioner_standalone m3dc1_cudss)
   target_link_libraries(m3dc1_scorec PRIVATE m3dc1_cudss)
+  target_compile_definitions(m3dc1_scorec PRIVATE PETSC_USE_CUDSS)
 endif()
 
 # --- Utility executables (SCOREC tools) ---
