@@ -1,11 +1,9 @@
-!======================================================================
-! m3dc1_nint
+!===============================================================! m3dc1_nint
 ! ~~~~~~~~~~
 ! This module defines arrays of the values of fields at numerical
 ! integration quadrature sampling points, and routines for populating
 ! these arrays.
-!======================================================================
-module m3dc1_nint
+!===============================================================module m3dc1_nint
 
   use nintegrate
 
@@ -175,13 +173,11 @@ module m3dc1_nint
   
 contains
 
-  !==================================================
-  ! precalculate_terms
+  !===========================================  ! precalculate_terms
   ! ~~~~~~~~~~~~~~~~~~
   ! precalculates the values of each term in the
   ! finite element expansion at each sampling point
-  !==================================================
-  subroutine precalculate_terms(xi,zi,eta,co,sn,ri,npoints)
+  !===========================================  subroutine precalculate_terms(xi,zi,eta,co,sn,ri,npoints)
     use basic
 
     implicit none
@@ -558,13 +554,11 @@ contains
   end subroutine define_physical_basis
 #endif
 
-  !===============================================
-  ! eval_ops
+  !========================================  ! eval_ops
   ! --------
   !
   ! evaluates linear unitary operators
-  !===============================================
-  subroutine eval_ops(itri,fin,outarr,rfac)
+  !========================================  subroutine eval_ops(itri,fin,outarr,rfac)
     use field
     implicit none
 
@@ -621,10 +615,8 @@ contains
 
   end subroutine eval_ops
 
-  !=====================================================
-  ! define_fields
-  !=====================================================
-  subroutine define_fields(itri, fieldi, gdef, ilin, ieqs)
+  !==============================================  ! define_fields
+  !==============================================  subroutine define_fields(itri, fieldi, gdef, ilin, ieqs, skip_hyper_update)
     use basic
     use mesh_mod
     use arrays
@@ -635,6 +627,7 @@ contains
   
     integer, intent(in) :: itri, fieldi, gdef, ilin
     integer, intent(in), optional :: ieqs
+    logical, intent(in), optional :: skip_hyper_update
 
     real :: fac
     real :: p_floor
@@ -650,6 +643,7 @@ contains
     vectype, dimension(MAX_PTS) :: b0dotb1, b1par, db0mag, db1par
     integer :: icomp, idir, iop
 #endif
+    logical :: update_hyper
 
     fields = fieldi
 
@@ -659,18 +653,22 @@ contains
        ieqsub = eqsubtract
     end if
 
-    ! calculate the hyperviscosity coefficients and
-    ! the size field for this element.
-    if(ihypdx.eq.0) then
-       fac = 1.
-    else
-       fac = deex**ihypdx
+    ! The coil initialization only needs geometry and basis values. Avoid
+    ! writing these shared coefficients from its OpenMP element loop.
+    update_hyper = .true.
+    if(present(skip_hyper_update)) update_hyper = .not.skip_hyper_update
+    if(update_hyper) then
+       if(ihypdx.eq.0) then
+          fac = 1.
+       else
+          fac = deex**ihypdx
+       endif
+       hypf = hyper *fac
+       hypi = hyperi*fac
+       hypv = hyperv*fac
+       hypc = hyperc*fac
+       hypp = hyperp*fac
     endif
-    hypf = hyper *fac
-    hypi = hyperi*fac
-    hypv = hyperv*fac
-    hypc = hyperc*fac
-    hypp = hyperp*fac
 
     call get_zone(itri, izone)
 

@@ -159,9 +159,10 @@ contains
  subroutine field_from_coils(xc, zc, ic, nc, f, ipole, ierr)
    use basic
    use field
-	   use mesh_mod
-	   use m3dc1_nint
-	   use newvar_mod
+   use mesh_mod
+   use m3dc1_nint
+   use newvar_mod
+   use m3dc1_omp
 
 	   implicit none
 
@@ -172,39 +173,82 @@ contains
    integer, intent(in) :: ipole                ! type of field to add
    integer, intent(out) :: ierr
 
-   integer :: numelms, k, itri
+   integer :: numelms, k, itri, local_ierr, coil_threads, env_status
+   character(len=16) :: thread_setting
    type(field_type) :: psi_vec
    vectype, dimension(dofs_per_element) :: dofs
    real, allocatable :: g(:,:)
-
-   if(nc.le.0) return
-
-   allocate(g(MAX_PTS,nc))
+   vectype, allocatable :: element_dofs(:,:)
+   integer, allocatable :: element_error(:)
+   logical, save :: thread_count_reported = .false.
 
    ierr = 0
+   if(nc.le.0) return
 
    call create_field(psi_vec)
    psi_vec = 0.
    
    numelms = local_elements()
+   allocate(element_dofs(dofs_per_element,numelms), element_error(numelms))
+   element_error = 0
+
+   coil_threads = 1
+#ifdef _OPENMP
+   coil_threads = omp_get_max_threads()
+#endif
+   call get_environment_variable('M3DC1_INIT_OMP_THREADS',thread_setting,status=env_status)
+   if(env_status.eq.0) then
+      read(thread_setting,*,iostat=env_status) coil_threads
+      if(env_status.ne.0 .or. coil_threads.lt.1) coil_threads = 1
+   endif
+
+   call nvpl_blas_set_num_threads(1)
+!$omp parallel num_threads(coil_threads) default(shared) private(itri,k,dofs,g,local_ierr)
+#ifdef _OPENMP
+!$omp master
+   if(myrank.eq.0 .and. .not.thread_count_reported) then
+      print *, 'COIL_OMP_THREADS', omp_get_num_threads()
+      thread_count_reported = .true.
+   endif
+!$omp end master
+#endif
+   allocate(g(MAX_PTS,nc))
+!$omp do schedule(static)
    do itri=1,numelms
 
        call define_element_quadrature(itri,int_pts_main,int_pts_tor)
-       call define_fields(itri,0,1,0)
+       call define_fields(itri,0,1,0,skip_hyper_update=.true.)
 
        ! Field due to coil currents
        temp79a = 0.
-       call gvect0(x_79,z_79,npoints,xc,zc,nc,g(1:npoints,:),ipole,ierr)
+       call gvect0(x_79,z_79,npoints,xc,zc,nc,g(1:npoints,:),ipole,local_ierr)
+       element_error(itri) = local_ierr
+       if(local_ierr.ne.0) cycle
        do k=1, nc
           temp79a = temp79a - g(:,k)*ic(k)
        end do
 
        dofs = intx2(mu79(:,:,OP_1),temp79a)
-
-       call vector_insert_block(psi_vec%vec, itri, 1, dofs, MAT_ADD)
+       element_dofs(:,itri) = dofs
     enddo
+!$omp end do
+   deallocate(g)
+!$omp end parallel
+   call nvpl_blas_set_num_threads(coil_threads)
 
-    deallocate(g)
+    do itri=1,numelms
+       if(element_error(itri).ne.0) then
+          ierr = element_error(itri)
+          exit
+       endif
+       call vector_insert_block(psi_vec%vec, itri, 1, element_dofs(:,itri), MAT_ADD)
+    enddo
+    deallocate(element_dofs,element_error)
+
+    if(ierr.ne.0) then
+       call destroy_field(psi_vec)
+       return
+    endif
 
     call sum_shared(psi_vec%vec)
     call newsolve(mass_mat_lhs%mat,psi_vec%vec,ierr)
@@ -217,6 +261,9 @@ contains
 subroutine gvect(r,z,npt,xi,zi,n,g,nmult,ierr)
   ! calculates derivatives wrt first argument
   use math
+#ifdef _OPENMP
+  use omp_lib, only: omp_in_parallel, omp_get_max_threads
+#endif
 
   implicit none
 
@@ -237,6 +284,7 @@ subroutine gvect(r,z,npt,xi,zi,n,g,nmult,ierr)
   real, dimension(npt) :: ce, ck, term1, term2, rz, co
 
   integer :: i, imult
+  logical :: parallel_coils
 
   data a0,a1,a2,a3,a4/1.38629436112,9.666344259e-2,                 &
        3.590092383e-2,3.742563713e-2,1.451196212e-2/
@@ -249,6 +297,15 @@ subroutine gvect(r,z,npt,xi,zi,n,g,nmult,ierr)
 
   ierr = 0
   if(nmult.le.0) then
+     ! Each coil writes a distinct slice of g. The initialization element
+     ! loop already has an OpenMP team, so do not create a nested team there.
+     parallel_coils = n.gt.1
+#ifdef _OPENMP
+     if(omp_in_parallel()) parallel_coils = .false.
+#endif
+     call nvpl_blas_set_num_threads(1)
+!$omp parallel do if(parallel_coils) default(shared) &
+!$omp private(i,rpxi,rxi,zmzi,rksq,rk,sqrxi,x,ce,ck,term1,term2)
      do i=1,n
         rpxi=r+xi(i)
         rxi=r*xi(i)
@@ -281,6 +338,12 @@ subroutine gvect(r,z,npt,xi,zi,n,g,nmult,ierr)
              rksq*rpxi/(4.*rxi*x)*(ce-ck+2.*ce*rksq/x)*                &
              (term2)+rksq/(2.*r*x)*(2.*ce/x-ck)*term2)
      end do
+!$omp end parallel do
+#ifdef _OPENMP
+     call nvpl_blas_set_num_threads(omp_get_max_threads())
+#else
+     call nvpl_blas_set_num_threads(1)
+#endif
      return
   endif
      

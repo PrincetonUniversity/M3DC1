@@ -133,6 +133,7 @@ end subroutine init_random
 
 subroutine init_perturbations
   use basic
+  use m3dc1_omp
   use arrays
   use field
   use m3dc1_nint
@@ -142,9 +143,12 @@ subroutine init_perturbations
   implicit none
 
   type(field_type) :: psi_vec, phi_vec
-  integer :: itri, numelms, i, izone, ifield
+  integer :: itri, numelms, i, izone, ifield, init_threads, env_status
+  character(len=16) :: thread_setting
   integer, dimension(MAX_PTS) :: imr
   vectype, dimension(dofs_per_element) :: dofs
+  vectype, allocatable :: element_dofs(:,:,:)
+  logical, allocatable :: element_active(:)
 
   call create_field(psi_vec)
   call create_field(phi_vec)
@@ -155,16 +159,36 @@ subroutine init_perturbations
   ifield = FIELD_PSI + FIELD_P + FIELD_KIN
 
   numelms = local_elements()
+  allocate(element_dofs(dofs_per_element,2,numelms),element_active(numelms))
+  init_threads = 1
+#ifdef _OPENMP
+  init_threads = omp_get_max_threads()
+#endif
+  call get_environment_variable('M3DC1_INIT_OMP_THREADS',thread_setting,status=env_status)
+  if(env_status.eq.0) then
+     read(thread_setting,*,iostat=env_status) init_threads
+     if(env_status.ne.0 .or. init_threads.lt.1) init_threads = 1
+  endif
+  if(numelms.gt.0) then
+     call define_element_quadrature(1,int_pts_main,int_pts_tor)
+     call define_fields(1,0,1,0)
+  endif
 
   if(myrank.eq.0 .and. iprint.ge.1) print *, 'Defining initial perturbations'
 
+  ! init_random changes the Fortran random generator when eps is nonzero.
+  ! Preserve its element order in that case.
+  call nvpl_blas_set_num_threads(1)
+!$omp parallel do if(eps.eq.0.) num_threads(init_threads) schedule(static) default(shared) &
+!$omp private(itri,izone,imr,dofs)
   do itri=1,numelms
      call get_zone(itri, izone)
 
-     if(izone.ne.1) cycle
+     element_active(itri) = izone.eq.1
+     if(.not.element_active(itri)) cycle
 
      call define_element_quadrature(itri,int_pts_main,int_pts_tor)
-     call define_fields(itri,ifield,1,0,1)
+     call define_fields(itri,ifield,1,0,1,skip_hyper_update=.true.)
 
      ps179 = 0.
      ph179 = 0.
@@ -203,12 +227,20 @@ subroutine init_perturbations
         
      ! psi
      dofs = intx2(mu79(:,:,OP_1),ps179(:,OP_1))
-     call vector_insert_block(psi_vec%vec,itri,1,dofs,VEC_ADD)
+     element_dofs(:,1,itri) = dofs
      
      ! phi
      dofs = intx2(mu79(:,:,OP_1),ph179(:,OP_1))
-     call vector_insert_block(phi_vec%vec,itri,1,dofs,VEC_ADD)
+     element_dofs(:,2,itri) = dofs
   end do
+!$omp end parallel do
+  call nvpl_blas_set_num_threads(init_threads)
+  do itri=1,numelms
+     if(.not.element_active(itri)) cycle
+     call vector_insert_block(psi_vec%vec,itri,1,element_dofs(:,1,itri),VEC_ADD)
+     call vector_insert_block(phi_vec%vec,itri,1,element_dofs(:,2,itri),VEC_ADD)
+  enddo
+  deallocate(element_dofs,element_active)
 
   ! do solves
   call newvar_solve(psi_vec%vec,mass_mat_lhs)
@@ -657,6 +689,7 @@ end subroutine kinetic_eq
 subroutine nre_eq
   use mpi
   use basic
+  use m3dc1_omp
   use arrays
   use diagnostics
   use math
@@ -668,11 +701,15 @@ subroutine nre_eq
   implicit none
 
   type(field_type) :: nre_vec
-  integer :: itri, numelms, def_fields
+  integer :: itri, numelms, def_fields, init_threads, env_status
+  character(len=16) :: thread_setting
   real :: rate, nr_a, nr_b, nr_w
   vectype, dimension(dofs_per_element) :: dofs
   real, dimension(MAX_PTS) :: n, rr, mask, nr_f1, nr_f2
   real :: bzsign_temp
+  vectype, allocatable :: element_dofs(:,:)
+  real, allocatable :: element_axis_value(:)
+  logical, allocatable :: element_axis_found(:)
   integer :: ierr
 
   if(myrank.eq.0 .and. iprint.ge.1) print *, ' Defining RE equilibrium'
@@ -682,9 +719,27 @@ subroutine nre_eq
 
   bzsign_temp=0
   numelms = local_elements()
+  allocate(element_dofs(dofs_per_element,numelms), &
+       element_axis_value(numelms),element_axis_found(numelms))
+  init_threads = 1
+#ifdef _OPENMP
+  init_threads = omp_get_max_threads()
+#endif
+  call get_environment_variable('M3DC1_INIT_OMP_THREADS',thread_setting,status=env_status)
+  if(env_status.eq.0) then
+     read(thread_setting,*,iostat=env_status) init_threads
+     if(env_status.ne.0 .or. init_threads.lt.1) init_threads = 1
+  endif
+  if(numelms.gt.0) then
+     call define_element_quadrature(1,int_pts_main,int_pts_tor)
+     call define_fields(1,0,1,0)
+  endif
+  call nvpl_blas_set_num_threads(1)
+!$omp parallel do num_threads(init_threads) schedule(static) default(shared) &
+!$omp private(itri,dofs)
   do itri=1,numelms
      call define_element_quadrature(itri,int_pts_main,int_pts_tor)
-     call define_fields(itri,def_fields,1,0,1)
+     call define_fields(itri,def_fields,1,0,1,skip_hyper_update=.true.)
 
      !nre079(:,OP_1) = 1.0*ri_79*ps079(:,OP_GS)/1.000
      nre079(:,OP_1) = rjra*ps079(:,OP_GS)/bz079(:,OP_1)/bi79(:,OP_1)
@@ -696,13 +751,24 @@ subroutine nre_eq
      if(irunaway == 2) nre079(:,OP_1) = 0.
 
      dofs = intx2(mu79(:,:,OP_1),nre079(:,OP_1))
-     call vector_insert_block(nre_vec%vec,itri,1,dofs,VEC_ADD)
+     element_dofs(:,itri) = dofs
 
-     if ((xmag<maxval(x_79)).and.(xmag>minval(x_79)).and.(zmag>minval(z_79)).and.(zmag<maxval(z_79))) then
-        write(0,*) real(sum(ps079(:,OP_GS))*sum(bz079(:,OP_1)))
-        bzsign_temp=sign(1.0, real(sum(ps079(:,OP_GS))*sum(bz079(:,OP_1))))
-     endif
+     element_axis_found(itri) = &
+          (xmag<maxval(x_79)).and.(xmag>minval(x_79)).and. &
+          (zmag>minval(z_79)).and.(zmag<maxval(z_79))
+     if(element_axis_found(itri)) &
+          element_axis_value(itri) = real(sum(ps079(:,OP_GS))*sum(bz079(:,OP_1)))
   end do
+!$omp end parallel do
+  call nvpl_blas_set_num_threads(init_threads)
+  do itri=1,numelms
+     call vector_insert_block(nre_vec%vec,itri,1,element_dofs(:,itri),VEC_ADD)
+     if(element_axis_found(itri)) then
+        write(0,*) element_axis_value(itri)
+        bzsign_temp=sign(1.0,element_axis_value(itri))
+     endif
+  enddo
+  deallocate(element_dofs,element_axis_value,element_axis_found)
   call mpi_allreduce(bzsign_temp, bzsign, 1, MPI_DOUBLE_PRECISION, MPI_SUM, MPI_COMM_WORLD, ierr)
   bzsign=sign(1.0, bzsign)
 
@@ -715,6 +781,7 @@ end subroutine nre_eq
 
 subroutine nre_per
   use basic
+  use m3dc1_omp
   use arrays
   use pellet
   use diagnostics
@@ -725,11 +792,13 @@ subroutine nre_per
   implicit none
 
   type(field_type) :: nre_vec
-  integer :: numelms, itri, def_fields
+  integer :: numelms, itri, def_fields, init_threads, env_status
+  character(len=16) :: thread_setting
   real :: rate, nr_a, nr_b, nr_w
   vectype, dimension(dofs_per_element) :: dofs
   real, dimension(MAX_PTS) :: n, p
   real,dimension(MAX_PTS) :: rr,mask,nr_f1,nr_f2
+  vectype, allocatable :: element_dofs(:,:)
   if(myrank.eq.0 .and. iprint.ge.1) print *, ' Defining RE perturbation'
   call create_field(nre_vec)
   nre_vec = 0.
@@ -737,9 +806,26 @@ subroutine nre_per
   def_fields = FIELD_PSI + FIELD_RE
 
   numelms = local_elements()
+  allocate(element_dofs(dofs_per_element,numelms))
+  init_threads = 1
+#ifdef _OPENMP
+  init_threads = omp_get_max_threads()
+#endif
+  call get_environment_variable('M3DC1_INIT_OMP_THREADS',thread_setting,status=env_status)
+  if(env_status.eq.0) then
+     read(thread_setting,*,iostat=env_status) init_threads
+     if(env_status.ne.0 .or. init_threads.lt.1) init_threads = 1
+  endif
+  if(numelms.gt.0) then
+     call define_element_quadrature(1,int_pts_main,int_pts_tor)
+     call define_fields(1,0,1,0)
+  endif
+  call nvpl_blas_set_num_threads(1)
+!$omp parallel do num_threads(init_threads) schedule(static) default(shared) &
+!$omp private(itri,dofs)
   do itri=1,numelms
      call define_element_quadrature(itri,int_pts_main,int_pts_tor)
-     call define_fields(itri,def_fields,1,0)
+     call define_fields(itri,def_fields,1,0,skip_hyper_update=.true.)
      nre179(:,OP_1) = 0e-7
      !nre179(:,OP_1) = 1e-7
      !rr=sqrt((x_79-10.5)**2+z_79**2)
@@ -748,8 +834,14 @@ subroutine nre_per
 
      dofs = intx2(mu79(:,:,OP_1),nre179(:,OP_1))
 
-     call vector_insert_block(nre_vec%vec,itri,1,dofs,VEC_ADD)
+     element_dofs(:,itri) = dofs
   end do
+!$omp end parallel do
+  call nvpl_blas_set_num_threads(init_threads)
+  do itri=1,numelms
+     call vector_insert_block(nre_vec%vec,itri,1,element_dofs(:,itri),VEC_ADD)
+  enddo
+  deallocate(element_dofs)
 
   call newvar_solve(nre_vec%vec,mass_mat_lhs)
   nre_field(1) = nre_vec

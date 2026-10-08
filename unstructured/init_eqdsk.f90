@@ -19,13 +19,16 @@ subroutine eqdsk_init()
   use diagnostics
   use mesh_mod
   use m3dc1_nint
+  use m3dc1_omp
 
   implicit none
 
-  integer :: l, ll, ierr, itri, k, numelms
+  integer :: l, ll, ierr, itri, k, numelms, init_threads, env_status
+  character(len=16) :: thread_setting
   real :: dpsi, ffp2, pp2
   vectype, parameter ::  negone = -1
   vectype, dimension(dofs_per_element) :: dofs
+  vectype, allocatable :: element_dofs(:,:,:)
   type(field_type) :: psi_vec, bz_vec, den_vec, p_vec
 
   real, allocatable :: flux(:), nflux(:)
@@ -106,16 +109,35 @@ subroutine eqdsk_init()
     call create_field(den_vec)
 
     numelms = local_elements()
+    allocate(element_dofs(dofs_per_element,4,numelms))
+    init_threads = 1
+#ifdef _OPENMP
+    init_threads = omp_get_max_threads()
+#endif
+    call get_environment_variable('M3DC1_INIT_OMP_THREADS',thread_setting,status=env_status)
+    if(env_status.eq.0) then
+       read(thread_setting,*,iostat=env_status) init_threads
+       if(env_status.ne.0 .or. init_threads.lt.1) init_threads = 1
+    endif
 
     do k=0,1
        psi_vec = 0.
        bz_vec = 0.
        p_vec = 0.
        den_vec = 0.
-       
+
+       ! The hyperviscosity coefficients are shared and independent of the
+       ! element. Set them before workers enter define_fields.
+       if(numelms.gt.0) then
+          call define_element_quadrature(1,int_pts_main,int_pts_tor)
+          call define_fields(1,0,1,0)
+       endif
+
+       call nvpl_blas_set_num_threads(1)
+!$omp parallel do num_threads(init_threads) schedule(static) private(itri,dofs)
        do itri=1,numelms
           call define_element_quadrature(itri,int_pts_main,int_pts_tor)
-          call define_fields(itri,0,1,0)
+          call define_fields(itri,0,1,0,skip_hyper_update=.true.)
 
           if(k.eq.0) then 
              ! calculate equilibrium fields
@@ -129,20 +151,29 @@ subroutine eqdsk_init()
 
           ! psi
           dofs = intx2(mu79(:,:,OP_1),ps079(:,OP_1))
-          call vector_insert_block(psi_vec%vec,itri,1,dofs,VEC_ADD)
+          element_dofs(:,1,itri) = dofs
           
           ! bz
           dofs = intx2(mu79(:,:,OP_1),bz079(:,OP_1))
-          call vector_insert_block(bz_vec%vec,itri,1,dofs,VEC_ADD)
+          element_dofs(:,2,itri) = dofs
           
           ! p
           dofs = intx2(mu79(:,:,OP_1),p079(:,OP_1))
-          call vector_insert_block(p_vec%vec,itri,1,dofs,VEC_ADD)
+          element_dofs(:,3,itri) = dofs
           
           ! den
           dofs = intx2(mu79(:,:,OP_1),n079(:,OP_1))
-          call vector_insert_block(den_vec%vec,itri,1,dofs,VEC_ADD)
+          element_dofs(:,4,itri) = dofs
        end do
+!$omp end parallel do
+       call nvpl_blas_set_num_threads(init_threads)
+
+       do itri=1,numelms
+          call vector_insert_block(psi_vec%vec,itri,1,element_dofs(:,1,itri),VEC_ADD)
+          call vector_insert_block(bz_vec%vec,itri,1,element_dofs(:,2,itri),VEC_ADD)
+          call vector_insert_block(p_vec%vec,itri,1,element_dofs(:,3,itri),VEC_ADD)
+          call vector_insert_block(den_vec%vec,itri,1,element_dofs(:,4,itri),VEC_ADD)
+       enddo
 
        ! do solves
        call newvar_solve(psi_vec%vec,mass_mat_lhs)
@@ -159,6 +190,8 @@ subroutine eqdsk_init()
        call newvar_solve(den_vec%vec,mass_mat_lhs)
        den_field(k) = den_vec
     end do
+
+    deallocate(element_dofs)
 
     call destroy_field(psi_vec)
     call destroy_field(bz_vec)
@@ -246,7 +279,7 @@ subroutine eqdsk_init()
        write(*,2012) sibry,simag,psimin,psilim,psibound
 2012 format(" sibry, simag, psimin, psilim,psibound =",1p5e12.4)
 
-end subroutine eqdsk_init
+ end subroutine eqdsk_init
 
 subroutine eqdsk_equ()
   use basic
