@@ -91,18 +91,18 @@ contains
     call create_newvar_matrix(dp_mat_rhs_bfp,  NV_NOBOUND,NV_IP_MATRIX,0)
 #endif
 
-    if(inocurrent_tor.eq.0) then 
+    if(inocurrent_tor.eq.0) then
        call create_newvar_matrix(gs_mat_rhs,  NV_NOBOUND,NV_GS_MATRIX, 0)
     endif
 
 
     if((i3d.eq.1 .or. ifout.eq.1) .and. numvar.ge.2) then
-       if(ifbound.eq.1) then 
+       if(ifbound.eq.1) then
           call create_newvar_matrix(bf_mat_lhs, &
                NV_DCBOUND, NV_BF_MATRIX, 1)
           call create_newvar_matrix(mass_mat_rhs_bf, NV_DCBOUND, &
                NV_I_MATRIX,  0)
-       else if(ifbound.eq.2) then 
+       else if(ifbound.eq.2) then
           call create_newvar_matrix(bf_mat_lhs, &
                NV_NMBOUND, NV_BF_MATRIX, 1)
           call create_newvar_matrix(mass_mat_rhs_bf, NV_NMBOUND, &
@@ -181,8 +181,11 @@ end subroutine apply_bc
 #endif
   integer, intent(in), optional :: tags
 
-  integer :: numelms, itri, m, n, isize
-  vectype, allocatable :: temp(:,:,:,:)
+  integer, parameter :: batch_elements = 128
+  integer :: numelms, itri, m, n, isize, ibegin, iend, init_threads, env_status
+  character(len=16) :: thread_setting
+  vectype, dimension(dofs_per_element,dofs_per_element,2,2) :: temp
+  vectype, allocatable :: element_mats(:,:,:,:,:)
   type(vector_type) :: rhs2
 
   ! determine the size of the matrix
@@ -200,18 +203,34 @@ end subroutine apply_bc
 #endif
   mat%ibound = ibound
 
-  allocate(temp(dofs_per_element, dofs_per_element, isize, isize))
-
   if(myrank.eq.0 .and. iprint.ge.2) print *, ' populating matrix...', &
        mat%mat%m, mat%mat%n
   numelms = local_elements()
+  allocate(element_mats(dofs_per_element,dofs_per_element,isize,isize, &
+       min(numelms,batch_elements)))
+  init_threads = 1
+#ifdef _OPENMP
+  init_threads = omp_get_max_threads()
+#endif
+  call get_environment_variable('M3DC1_INIT_OMP_THREADS',thread_setting,status=env_status)
+  if(env_status.eq.0) then
+     read(thread_setting,*,iostat=env_status) init_threads
+     if(env_status.ne.0 .or. init_threads.lt.1) init_threads = 1
+  endif
+  if(numelms.gt.0) then
+     call define_element_quadrature(1,int_pts_main,5)
+     call define_fields(1,0,1,0)
+  endif
 
-!!$OMP PARALLEL DO &
-!!$OMP& PRIVATE(temp)
-  do itri=1,numelms
+  do ibegin=1,numelms,batch_elements
+     iend = min(numelms,ibegin+batch_elements-1)
+     call nvpl_blas_set_num_threads(1)
+!$omp parallel do num_threads(init_threads) schedule(static) default(shared) &
+!$omp private(itri,temp)
+     do itri=ibegin,iend
 
      call define_element_quadrature(itri, int_pts_main, 5)
-     call define_fields(itri,0,1,0)
+     call define_fields(itri,0,1,0,skip_hyper_update=.true.)
 
      temp = 0.
 
@@ -263,6 +282,13 @@ end subroutine apply_bc
         
      end select
 
+     element_mats(:,:,:,:,itri-ibegin+1) = temp(:,:,1:isize,1:isize)
+     end do
+!$omp end parallel do
+     call nvpl_blas_set_num_threads(init_threads)
+
+     do itri=ibegin,iend
+     temp(:,:,1:isize,1:isize) = element_mats(:,:,:,:,itri-ibegin+1)
      select case(ibound)
      case(NV_DCBOUND)
         call apply_boundary_mask(itri, BOUNDARY_DIRICHLET, temp(:,:,1,1), &
@@ -286,17 +312,15 @@ end subroutine apply_bc
 
      end select
 
-!!$OMP CRITICAL
      do m=1,isize
         do n=1,isize
            call insert_block(mat%mat,itri,m,n,temp(:,:,m,n),MAT_ADD)
         end do
      end do
-!!$OMP END CRITICAL
-  end do
-!!$OMP END PARALLEL DO
+     end do
+  enddo
 
-  deallocate(temp)
+  deallocate(element_mats)
 
   ! apply boundary conditions
   if(is_lhs .eq. 1 .and. ibound.ne.NV_NOBOUND) then

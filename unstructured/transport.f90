@@ -1580,6 +1580,7 @@ subroutine define_transport_coefficients()
   use mpi
 
   use basic
+  use m3dc1_omp
   use arrays
   use m3dc1_nint
   use newvar_mod
@@ -1593,7 +1594,9 @@ subroutine define_transport_coefficients()
 
 
   integer :: itri, izone, izone_index
-  integer :: numelms, def_fields,ier
+  integer :: numelms, def_fields,ier, init_threads, env_status
+  character(len=16) :: thread_setting
+  logical :: parallel_transport
 
   logical, save :: first_time = .true.
   logical :: solve_sigma, solve_kappa, solve_kappar, solve_visc, solve_resistivity, &
@@ -1605,6 +1608,7 @@ subroutine define_transport_coefficients()
   integer, parameter :: num_scalars = 27
   integer, dimension(num_scalars) :: temp, temp2
   vectype, dimension(dofs_per_element) :: dofs
+  vectype, allocatable :: element_dofs(:,:,:)
 
   ! transport coefficients are only calculated once in linear mode
   if((linear.eq.1).and.(.not.first_time)) return
@@ -1711,8 +1715,68 @@ subroutine define_transport_coefficients()
   
   ! Calculate RHS
   numelms = local_elements()
-!!$OMP PARALLEL DO &
-!!$OMP& PRIVATE(dofs)
+  init_threads = 1
+#ifdef _OPENMP
+  init_threads = omp_get_max_threads()
+#endif
+  call get_environment_variable('M3DC1_INIT_OMP_THREADS',thread_setting,status=env_status)
+  if(env_status.eq.0) then
+     read(thread_setting,*,iostat=env_status) init_threads
+     if(env_status.ne.0 .or. init_threads.lt.1) init_threads = 1
+  endif
+  ! Profile-backed transport functions can initialize shared splines and
+  ! source data. Use multiple workers only for the field-local model path.
+  parallel_transport = iresfunc.eq.4 .and. ivisfunc.eq.0 .and. &
+       ikappafunc.eq.0 .and. ikapparfunc.eq.0 .and. idenmfunc.eq.0 .and. &
+       ibootstrap.eq.0 .and. ipellet.eq.0 .and. ipforce.eq.0 .and. &
+       icd_source.eq.0 .and. .not.density_source .and. &
+       .not.momentum_source .and. .not.heat_source .and. .not.rad_source
+  if(parallel_transport) then
+     allocate(element_dofs(dofs_per_element,5,numelms))
+     if(numelms.gt.0) then
+        call define_element_quadrature(1,int_pts_aux,5)
+        call define_fields(1,0,1,linear)
+     endif
+     call nvpl_blas_set_num_threads(1)
+!$omp parallel do num_threads(init_threads) schedule(static) default(shared) &
+!$omp private(itri,izone_index)
+     do itri=1,numelms
+        call define_element_quadrature(itri,int_pts_aux,5)
+        call define_fields(itri,def_fields,1,linear,skip_hyper_update=.true.)
+        call get_zone_index(itri,izone_index)
+        element_dofs(:,1,itri) = resistivity_func(izone_index)
+        element_dofs(:,2,itri) = kappa_func()
+        element_dofs(:,3,itri) = kappar_func()
+        element_dofs(:,4,itri) = denm_func()
+        element_dofs(:,5,itri) = viscosity_func()
+     enddo
+!$omp end parallel do
+     call nvpl_blas_set_num_threads(init_threads)
+
+     do itri=1,numelms
+        dofs = element_dofs(:,1,itri)
+        if(.not.solve_resistivity) solve_resistivity = any(dofs.ne.0.)
+        if(solve_resistivity) &
+             call vector_insert_block(resistivity_field%vec,itri,1,dofs,VEC_ADD)
+        dofs = element_dofs(:,2,itri)
+        if(.not.solve_kappa) solve_kappa = any(dofs.ne.0.)
+        if(solve_kappa) &
+             call vector_insert_block(kappa_field%vec,itri,1,dofs,VEC_ADD)
+        dofs = element_dofs(:,3,itri)
+        if(.not.solve_kappar) solve_kappar = any(dofs.ne.0.)
+        if(solve_kappar) &
+             call vector_insert_block(kappar_field%vec,itri,1,dofs,VEC_ADD)
+        dofs = element_dofs(:,4,itri)
+        if(.not.solve_denm) solve_denm = any(dofs.ne.0.)
+        if(solve_denm) &
+             call vector_insert_block(denm_field%vec,itri,1,dofs,VEC_ADD)
+        dofs = element_dofs(:,5,itri)
+        if(.not.solve_visc) solve_visc = any(dofs.ne.0.)
+        if(solve_visc) &
+             call vector_insert_block(visc_field%vec,itri,1,dofs,VEC_ADD)
+     enddo
+     deallocate(element_dofs)
+  else
   do itri=1,numelms
 
      call define_element_quadrature(itri, int_pts_aux, 5)
@@ -1940,7 +2004,7 @@ subroutine define_transport_coefficients()
    endif
 
   end do
-!!$OMP END PARALLEL DO
+  endif
 
 
   ! Solve all the variables that have been defined
