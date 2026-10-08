@@ -707,6 +707,7 @@ end subroutine tpi_factors
 subroutine calculate_scalars()
 
   use basic
+  use m3dc1_omp
   use mesh_mod
   use arrays
   use m3dc1_nint
@@ -722,7 +723,9 @@ subroutine calculate_scalars()
 
   implicit none
  
-  integer :: itri, numelms, def_fields, ier
+  integer :: itri, numelms, def_fields, ier, init_threads, env_status
+  character(len=16) :: thread_setting
+  logical :: parallel_scalars
   integer :: is_edge(3)  ! is inode on boundary
   real :: n(2,3),tpifac,tpirzero, t0
   integer :: iedge, idim(3), izone, izonedim, izone_ind, i, j
@@ -805,13 +808,42 @@ subroutine calculate_scalars()
   call finalize(field_vec)
 
   numelms = local_elements()
-  
+
   if(ipellet.ne.0) call calculate_Lor_vol
 
-  ! BCL Warning: nsource_pel and temp_pel are now vectors
-  !              this compiles, but may break at runtime for OpenMP (OMP=1)
-!!$OMP PARALLEL DO PRIVATE(mr,dum1,ier,is_edge,n,iedge,idim,izone,izonedim,izone_ind,i) &
-!!$OMP& REDUCTION(+:ekinp,ekinpd,ekinph,ekint,ekintd,ekinth,ekin3,ekin3d,ekin3h,wallcur,emagp,emagpd,emagph,emagt,emagtd,emagth,emag3,area,parea,totcur,pcur,m_iz,tflux,pflux,tvor,volume,pvol,volpd,totden,pden,totrad,linerad,bremrad,ionrad,reckrad,recprad,totre,nsource,epotg,tmom,pmom,bwb2,efluxp,efluxt,efluxs,efluxk,tau_em,tau_sol,tau_com,tau_visc,tau_gyro,tau_parvisc,nfluxd,nfluxv,xray_signal,Lor_vol,nsource_pel,temp_pel,wall_force_n0_x,wall_force_n0_y,wall_force_n0_z,wall_force_n1_x,wall_force_n1_y,wall_force_n1_z,totne,w_pe,pcur_co,pcur_sn,m_iz_co,m_iz_sn,w_m,w_p,wall_force_n0_x_halo,wall_force_n0_z_halo,helicity,pinj,totkprad,totkprad0,emagpc,emagtc,emagpv,emagtv,jbs)
+  init_threads = 1
+#ifdef _OPENMP
+  init_threads = omp_get_max_threads()
+#endif
+  call get_environment_variable('M3DC1_INIT_OMP_THREADS',thread_setting,status=env_status)
+  if(env_status.eq.0) then
+     read(thread_setting,*,iostat=env_status) init_threads
+     if(env_status.ne.0 .or. init_threads.lt.1) init_threads = 1
+  endif
+  ! Pellet arrays and the optional physics paths below need separate audits.
+  ! With tpifac=twopi, the in-loop nfluxv scaling is exactly unity.
+  parallel_scalars = ipellet_abl.eq.0 .and. gyro.eq.0 .and. ikprad.eq.0 .and. &
+       tpifac.eq.twopi .and. iresfunc.eq.4 .and. ivisfunc.eq.0 .and. &
+       ikappafunc.eq.0 .and. ikapparfunc.eq.0 .and. idenmfunc.eq.0 .and. &
+       ibootstrap.eq.0 .and. ipellet.eq.0 .and. ipforce.eq.0 .and. &
+       icd_source.eq.0 .and. .not.density_source .and. &
+       .not.momentum_source .and. .not.heat_source .and. .not.rad_source
+  if(parallel_scalars .and. numelms.gt.0) then
+     call define_element_quadrature(1,int_pts_diag,int_pts_tor)
+     call define_fields(1,0,0,0)
+  endif
+  call nvpl_blas_set_num_threads(1)
+!$omp parallel do if(parallel_scalars) num_threads(init_threads) schedule(static) default(shared) &
+!$omp private(itri,mr,co,sn,is_edge,n,iedge,idim,izone,izonedim,izone_ind,i,j,ip,t0) &
+!$omp reduction(+:ekinp,ekinpd,ekinph,ekint,ekintd,ekinth,ekin3,ekin3d,ekin3h,wallcur) &
+!$omp reduction(+:emagp,emagpd,emagph,emagt,emagtd,emagth,emag3,area,parea,totcur,pcur) &
+!$omp reduction(+:m_iz,tflux,pflux,tvor,volume,pvol,volpd,totden,pden,totrad,linerad) &
+!$omp reduction(+:bremrad,ionrad,reckrad,recprad,totre,nsource,epotg,tmom,pmom,bwb2) &
+!$omp reduction(+:efluxp,efluxt,efluxs,efluxk,tau_em,tau_sol,tau_com,tau_visc) &
+!$omp reduction(+:tau_gyro,tau_parvisc,nfluxd,nfluxv,xray_signal,totne,w_pe,pcur_co,pcur_sn) &
+!$omp reduction(+:m_iz_co,m_iz_sn,w_m,w_p,wall_force_n0_x,wall_force_n0_y,wall_force_n0_z) &
+!$omp reduction(+:wall_force_n1_x,wall_force_n1_y,wall_force_n1_z,wall_force_n0_x_halo) &
+!$omp reduction(+:wall_force_n0_z_halo,helicity,pinj,totkprad,totkprad0,emagpc,emagtc,emagpv,emagtv,jbs)
   do itri=1,numelms
 
      !call zonfac(itri, izone, izonedim)
@@ -819,7 +851,7 @@ subroutine calculate_scalars()
      izone = zone_type(izone_ind)
 
      call define_element_quadrature(itri, int_pts_diag, int_pts_tor)
-     call define_fields(itri, def_fields, 0, 0)
+     call define_fields(itri, def_fields, 0, 0, skip_hyper_update=parallel_scalars)
      call calculate_rho(itri)
      if(gyro.eq.1) call gyro_common
 
@@ -1114,7 +1146,8 @@ subroutine calculate_scalars()
         xray_signal = xray_signal + int2(temp79a, temp79b)
      end do
   end do
-!!$OMP END PARALLEL DO
+!$omp end parallel do
+  call nvpl_blas_set_num_threads(init_threads)
 
   call distribute_scalars
 
@@ -1142,8 +1175,12 @@ subroutine calculate_scalars()
     psi0 = dum1(OP_1)
 
 #ifdef USE3D
-  if(ike_harmonics .gt. 0) call calculate_ke()
-  if(ibh_harmonics .gt. 0) call calculate_bh()
+  if(ike_harmonics .gt. 0) then
+     call calculate_ke()
+  endif
+  if(ibh_harmonics .gt. 0) then
+     call calculate_bh()
+  endif
 #endif
 
   call evaluate_mag_probes
