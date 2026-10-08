@@ -844,4 +844,3 @@ subroutine kstar_profiles()
   !call destroy_field(dpsi_dr)
   
 end subroutine kstar_profiles
-

@@ -77,6 +77,13 @@ Program Reducedquintic
      call safestop(1)
   endif
 
+#ifdef _OPENMP
+  ! Keep the rest of initialization serial when only the element loops
+  ! are being studied with multiple OpenMP workers.
+  call get_environment_variable('M3DC1_INIT_OMP_THREADS',arg,status=ier)
+  if(ier.eq.0) call OMP_SET_NUM_THREADS(1)
+#endif
+
 #ifdef _OPENACC
   num_devices = acc_get_num_devices(acc_device_nvidia)
   if (num_devices == 0) num_devices = 1
@@ -346,7 +353,9 @@ Program Reducedquintic
   endif
 
   ! mark the fields necessary for solution transfer
-  if (ispradapt .eq. 1) call marker
+  if (ispradapt .eq. 1) then
+     call marker
+  endif
   
   if(myrank.eq.0 .and. iprint.ge.1) print *, ' Initializing timestep'
   call initialize_timestep
