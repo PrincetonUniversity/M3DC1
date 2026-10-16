@@ -43,6 +43,16 @@ if(PETSC_LDFLAGS_OTHER)
   set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} ${PETSC_LDFLAGS_OTHER}")
 endif()
 
+option(ENABLE_CUDSS "Enable the cuDSS block-Jacobi solver" OFF)
+option(ENABLE_CUDSS_MG "Enable the single-process multi-GPU cuDSS solver" OFF)
+if(ENABLE_CUDSS OR ENABLE_CUDSS_MG)
+  if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES AND NOT DEFINED ENV{CUDAARCHS})
+    set(CMAKE_CUDA_ARCHITECTURES 80)
+  endif()
+  enable_language(CUDA)
+  add_subdirectory(m3d-c1_preconditioner_standalone)
+endif()
+
 add_subdirectory(m3dc1_scorec)
 add_subdirectory(unstructured)
 

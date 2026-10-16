@@ -72,11 +72,13 @@ target_include_directories(m3dc1_scorec PUBLIC
 )
 target_compile_definitions(m3dc1_scorec PRIVATE M3DC1_PETSC)
 
-option(ENABLE_CUDSS "Enable the cuDSS block-Jacobi solver" OFF)
 if(ENABLE_CUDSS)
-  add_subdirectory(../m3d-c1_preconditioner_standalone m3dc1_cudss)
   target_link_libraries(m3dc1_scorec PRIVATE m3dc1_cudss)
   target_compile_definitions(m3dc1_scorec PRIVATE PETSC_USE_CUDSS)
+endif()
+if(ENABLE_CUDSS_MG)
+  target_link_libraries(m3dc1_scorec PRIVATE m3dc1_cudss_mg)
+  target_compile_definitions(m3dc1_scorec PRIVATE PETSC_USE_CUDSS_MG)
 endif()
 
 # --- Utility executables (SCOREC tools) ---
