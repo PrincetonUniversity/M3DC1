@@ -260,6 +260,7 @@ end subroutine init_perturbations
 
 subroutine den_eq
   use basic
+  use m3dc1_omp
   use arrays
   use diagnostics
   use math
@@ -273,7 +274,9 @@ subroutine den_eq
   implicit none
 
   type(field_type) :: den_vec
-  integer :: itri, numelms, def_fields
+  integer :: itri, numelms, def_fields, init_threads, env_status
+  character(len=16) :: thread_setting
+  logical :: parallel_density
   
   real :: val, val2
   integer :: nvals, j
@@ -285,6 +288,7 @@ subroutine den_eq
 #endif
   real :: rate
   vectype, dimension(dofs_per_element) :: dofs
+  vectype, allocatable :: element_dofs(:,:)
   real, dimension(MAX_PTS) :: n, p
   integer :: ip, izone
   
@@ -328,6 +332,49 @@ subroutine den_eq
 #endif
 
   numelms = local_elements()
+  init_threads = 1
+#ifdef _OPENMP
+  init_threads = omp_get_max_threads()
+#endif
+  call get_environment_variable('M3DC1_INIT_OMP_THREADS',thread_setting,status=env_status)
+  if(env_status.eq.0) then
+     read(thread_setting,*,iostat=env_status) init_threads
+     if(env_status.ne.0 .or. init_threads.lt.1) init_threads = 1
+  endif
+  parallel_density = init_threads.gt.1 .and. iread_ne.eq.0 .and. &
+       idenfunc.eq.2 .and. ipellet.eq.0 .and. linear.eq.0
+
+  if(parallel_density) then
+     ! The profile is evaluated independently for each element. Preserve the
+     ! original ADD_VALUES order by inserting the completed blocks afterward.
+     allocate(element_dofs(dofs_per_element,numelms))
+     if(numelms.gt.0) then
+        call define_element_quadrature(1,int_pts_main,int_pts_tor)
+        call define_fields(1,0,1,0)
+     endif
+     call nvpl_blas_set_num_threads(1)
+!$omp parallel do num_threads(init_threads) schedule(static) default(shared) &
+!$omp private(itri,dofs)
+     do itri=1,numelms
+        call define_element_quadrature(itri,int_pts_main,int_pts_tor)
+        call define_fields(itri,def_fields,1,0,1,skip_hyper_update=.true.)
+        n079(:,OP_1) = den0
+        if(den0.ne.den_edge) then
+           temp79a = ((real(ps079(:,OP_1))-psimin)/(psibound-psimin) - denoff)&
+                /dendelt
+           n079(:,OP_1) = n079(:,OP_1) &
+                + .5*(den_edge-den0)*(1. + tanh(real(temp79a)))
+        end if
+        dofs = intx2(mu79(:,:,OP_1),n079(:,OP_1))
+        element_dofs(:,itri) = dofs
+     end do
+!$omp end parallel do
+     call nvpl_blas_set_num_threads(init_threads)
+     do itri=1,numelms
+        call vector_insert_block(den_vec%vec,itri,1,element_dofs(:,itri),VEC_ADD)
+     end do
+     deallocate(element_dofs)
+  else
   do itri=1,numelms
      call define_element_quadrature(itri,int_pts_main,int_pts_tor)
      call define_fields(itri,def_fields,1,0,1)
@@ -415,6 +462,7 @@ subroutine den_eq
      dofs = intx2(mu79(:,:,OP_1),n079(:,OP_1))
      call vector_insert_block(den_vec%vec,itri,1,dofs,VEC_ADD)
   end do
+  endif
 
   call newvar_solve(den_vec%vec,mass_mat_lhs)
   den_field(0) = den_vec
