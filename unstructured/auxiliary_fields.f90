@@ -795,9 +795,12 @@ subroutine calculate_auxiliary_fields(ilin)
   endif
   ! The optional source, radiation, x-ray, and bootstrap paths retain their
   ! serial element loop until their helper routines have a separate audit.
+  ! This diagnostic never requests FIELD_F. Heat and radiation source fields
+  ! are only requested for temperature output. These sources therefore do not
+  ! inhibit threading when their fields are not evaluated by this loop.
   parallel_output = init_threads.gt.1 .and. ibootstrap.eq.0 .and. ikprad.eq.0 .and. &
        xray_detector_enabled.eq.0 .and. .not.density_source .and. &
-       .not.momentum_source .and. .not.heat_source .and. .not.rad_source
+       (itemp_plot.ne.1 .or. (.not.heat_source .and. .not.rad_source))
   if(myrank.eq.0) print *, 'DIAGNOSTIC_OUTPUT_OMP_THREADS', &
        merge(init_threads,1,parallel_output)
   if(parallel_output .and. numelms.gt.0) then
