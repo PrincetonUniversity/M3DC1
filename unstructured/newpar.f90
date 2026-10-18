@@ -39,6 +39,7 @@ Program Reducedquintic
 
   integer :: ier, i, adapt_flag
   real :: tstart, tend, dtsave, t_solve, t_compute, t0, t1, t_init
+  real :: phase_wall_start, phase_wall_end, step_wall_start
   character*10 :: datec, timec
   character*256 :: arg, solveroption_filename
   integer :: ip
@@ -139,6 +140,7 @@ Program Reducedquintic
 !$OMP END PARALLEL
 #endif
 
+  if(myrank.eq.0) call second_new(phase_wall_start)
 #ifdef USESCOREC
   call m3dc1_domain_init()
 #endif
@@ -223,6 +225,10 @@ Program Reducedquintic
   ! ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
   ! initialize output for HDF5 and C1ke
   call initialize_output ()
+  if(myrank.eq.0 .and. itimer.eq.1) then
+     call second_new(phase_wall_end)
+     print *, '  INITIAL PHASE WALL solver setup ', phase_wall_end-phase_wall_start
+  endif
  
   select case (irestart)
   case(0)
@@ -234,7 +240,12 @@ Program Reducedquintic
      time = 0.
 
      if(myrank.eq.0 .and. iprint.ge.1) print *, ' Defining initial conditions'
+     if(myrank.eq.0 .and. itimer.eq.1) call second_new(phase_wall_start)
      call initial_conditions
+     if(myrank.eq.0 .and. itimer.eq.1) then
+        call second_new(phase_wall_end)
+        print *, '  INITIAL PHASE WALL initial conditions ', phase_wall_end-phase_wall_start
+     endif
 
      ! correct for left-handed coordinates
      if(iflip.eq.1) then
@@ -327,9 +338,14 @@ Program Reducedquintic
   ! Calculate all quantities derived from basic fields
   ! ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
   if(myrank.eq.0 .and. iprint.ge.2) print *, "  transport coefficients"
+  if(myrank.eq.0 .and. itimer.eq.1) call second_new(phase_wall_start)
   call find_lcfs()
   call define_transport_coefficients
   call derived_quantities(1)
+  if(myrank.eq.0 .and. itimer.eq.1) then
+     call second_new(phase_wall_end)
+     print *, '  INITIAL PHASE WALL derived quantities ', phase_wall_end-phase_wall_start
+  endif
 
   ! Adapt the mesh
   ! ~~~~~~~~~~~~~~
@@ -369,7 +385,12 @@ Program Reducedquintic
   if ((irunaway.ge.1).and.(ra_characteristics.eq.1)) call runaway_advection_initialize
 
   ! output initial conditions
+  if(myrank.eq.0 .and. itimer.eq.1) call second_new(phase_wall_start)
   call output
+  if(myrank.eq.0 .and. itimer.eq.1) then
+     call second_new(phase_wall_end)
+     print *, '  INITIAL PHASE WALL initial output ', phase_wall_end-phase_wall_start
+  endif
 
   if(myrank.eq.0) then
           call second(t1)
@@ -387,6 +408,7 @@ Program Reducedquintic
   do ntime=ntime+1,ntimemax
 
      if(myrank.eq.0) print *, 'TIME STEP: ', ntime
+     if(myrank.eq.0 .and. itimer.eq.1) call second_new(step_wall_start)
 
      call init_hyperv_mat
 
@@ -461,7 +483,13 @@ Program Reducedquintic
 
      ! Write output
      if(myrank.eq.0 .and. iprint.ge.1) print *, " Writing output."
+     if(myrank.eq.0 .and. itimer.eq.1) call second_new(phase_wall_start)
      call output
+     if(myrank.eq.0 .and. itimer.eq.1) then
+        call second_new(phase_wall_end)
+        print *, '  TIMESTEP OUTPUT WALL ', ntime, phase_wall_end-phase_wall_start
+        print *, '  TIMESTEP TOTAL WALL ', ntime, phase_wall_end-step_wall_start
+     endif
 
     ! for now call spr adapt every 10 time steps
     if (ispradapt .eq. 1) then
