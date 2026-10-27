@@ -826,5 +826,5 @@ end module m3dc1_omp
 module m3dc1_vel_prof
       use petscksp
       implicit none
-      integer :: stageA, stageS
+      integer :: stageI, stageA, stageS
 end module m3dc1_vel_prof
