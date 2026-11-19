@@ -1,9 +1,11 @@
-!===============================================================! m3dc1_nint
+!===============================================================
+! m3dc1_nint
 ! ~~~~~~~~~~
 ! This module defines arrays of the values of fields at numerical
 ! integration quadrature sampling points, and routines for populating
 ! these arrays.
-!===============================================================module m3dc1_nint
+!===============================================================
+module m3dc1_nint
 
   use nintegrate
 
@@ -173,11 +175,13 @@
   
 contains
 
-  !===========================================  ! precalculate_terms
+  !===========================================
+  ! precalculate_terms
   ! ~~~~~~~~~~~~~~~~~~
   ! precalculates the values of each term in the
   ! finite element expansion at each sampling point
-  !===========================================  subroutine precalculate_terms(xi,zi,eta,co,sn,ri,npoints)
+  !===========================================
+  subroutine precalculate_terms(xi,zi,eta,co,sn,ri,npoints)
     use basic
 
     implicit none
@@ -554,11 +558,13 @@ contains
   end subroutine define_physical_basis
 #endif
 
-  !========================================  ! eval_ops
+  !========================================
+  ! eval_ops
   ! --------
   !
   ! evaluates linear unitary operators
-  !========================================  subroutine eval_ops(itri,fin,outarr,rfac)
+  !========================================
+  subroutine eval_ops(itri,fin,outarr,rfac)
     use field
     implicit none
 
@@ -615,8 +621,10 @@ contains
 
   end subroutine eval_ops
 
-  !==============================================  ! define_fields
-  !==============================================  subroutine define_fields(itri, fieldi, gdef, ilin, ieqs, skip_hyper_update)
+  !==============================================
+  ! define_fields
+  !==============================================
+  subroutine define_fields(itri, fieldi, gdef, ilin, ieqs, skip_hyper_update)
     use basic
     use mesh_mod
     use arrays

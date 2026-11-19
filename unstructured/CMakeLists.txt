@@ -356,6 +356,7 @@ if(M3DC1_ENABLE_PARTICLE)
 endif()
 
 add_executable(${M3DC1_MAIN_NAME} $<TARGET_OBJECTS:m3dc1_library>)
+set_property(TARGET ${M3DC1_MAIN_NAME} PROPERTY LINKER_LANGUAGE Fortran)
 target_link_libraries(${M3DC1_MAIN_NAME} PRIVATE m3dc1_library)
 
 add_custom_target(m3dc1 ALL

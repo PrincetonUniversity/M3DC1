@@ -708,6 +708,9 @@ subroutine calculate_scalars()
 
   use basic
   use m3dc1_omp
+#ifdef _OPENMP
+  use omp_lib, only: omp_get_max_threads
+#endif
   use mesh_mod
   use arrays
   use m3dc1_nint
@@ -1096,7 +1099,7 @@ subroutine calculate_scalars()
         if(is_edge(iedge).eq.0) cycle
 
         call define_boundary_quadrature(itri, iedge, 5, 5, n, idim)
-        call define_fields(itri, def_fields, 1, 0)
+        call define_fields(itri, def_fields, 1, 0, skip_hyper_update=.true.)
         call calculate_rho(itri)
         if(gyro.eq.1) call gyro_common
 
@@ -2391,6 +2394,10 @@ end function bremsstrahlung
 subroutine calculate_ke()
 #ifdef USE3D
   use basic
+  use m3dc1_omp
+#ifdef _OPENMP
+  use omp_lib, only: omp_get_max_threads
+#endif
   use mesh_mod
   use arrays
   use m3dc1_nint
@@ -2401,7 +2408,8 @@ subroutine calculate_ke()
   use math
 
   implicit none
-  integer :: itri, numelms, def_fields
+  integer :: itri, numelms, def_fields, init_threads, env_status
+  character(len=16) :: thread_setting
   real :: ketotal, fac
   integer :: ier, k, l, numnodes, N, icounter_t
   integer :: izone, izonedim, izone_ind
@@ -2573,6 +2581,22 @@ subroutine calculate_ke()
   def_fields = FIELD_N
   numelms = local_elements()
 
+  init_threads = 1
+#ifdef _OPENMP
+  init_threads = omp_get_max_threads()
+#endif
+  call get_environment_variable('M3DC1_INIT_OMP_THREADS',thread_setting,status=env_status)
+  if(env_status.eq.0) then
+     read(thread_setting,*,iostat=env_status) init_threads
+     if(env_status.ne.0 .or. init_threads.lt.1) init_threads = 1
+  endif
+  if(numelms.gt.0) then
+     call define_element_quadrature(1,int_pts_diag,int_pts_tor)
+     call define_fields(1,0,1,0)
+  endif
+  call nvpl_blas_set_num_threads(1)
+!$omp parallel do num_threads(init_threads) schedule(static) default(shared) &
+!$omp private(itri,N,izone,izonedim,izone_ind) reduction(+:ke_arr)
   do itri=1,numelms
      call m3dc1_ent_getgeomclass(2, itri-1,izonedim,izone_ind)
      izone = zone_type(izone_ind)
@@ -2634,6 +2658,9 @@ subroutine calculate_ke()
      end do
 
   end do
+
+!$omp end parallel do
+  call nvpl_blas_set_num_threads(init_threads)
 
   ! single batched allreduce over all harmonics
   call mpi_allreduce(ke_arr, ketot_arr, NMAX+1, MPI_DOUBLE_PRECISION, &
@@ -2708,6 +2735,10 @@ end subroutine calculate_ke
 subroutine calculate_bh()
 #ifdef USE3D
   use basic
+  use m3dc1_omp
+#ifdef _OPENMP
+  use omp_lib, only: omp_get_max_threads
+#endif
   use mesh_mod
   use arrays
   use m3dc1_nint
@@ -2717,7 +2748,8 @@ subroutine calculate_bh()
   use boundary_conditions
   use math
   implicit none
-  integer :: itri, numelms, def_fields
+  integer :: itri, numelms, def_fields, init_threads, env_status
+  character(len=16) :: thread_setting
   real:: bhtotal, fac
   integer :: ier, k, l, numnodes, N, icounter_t
   integer :: izone, izonedim, izone_ind
@@ -2894,6 +2926,22 @@ subroutine calculate_bh()
   def_fields = 0
   numelms = local_elements()
 
+  init_threads = 1
+#ifdef _OPENMP
+  init_threads = omp_get_max_threads()
+#endif
+  call get_environment_variable('M3DC1_INIT_OMP_THREADS',thread_setting,status=env_status)
+  if(env_status.eq.0) then
+     read(thread_setting,*,iostat=env_status) init_threads
+     if(env_status.ne.0 .or. init_threads.lt.1) init_threads = 1
+  endif
+  if(numelms.gt.0) then
+     call define_element_quadrature(1,int_pts_diag,int_pts_tor)
+     call define_fields(1,0,1,0)
+  endif
+  call nvpl_blas_set_num_threads(1)
+!$omp parallel do num_threads(init_threads) schedule(static) default(shared) &
+!$omp private(itri,N,izone,izonedim,izone_ind) reduction(+:bh_arr)
   do itri=1,numelms
      call m3dc1_ent_getgeomclass(2, itri-1,izonedim,izone_ind)
      izone = zone_type(izone_ind)
@@ -2901,7 +2949,7 @@ subroutine calculate_bh()
      if(izone.ne.1) cycle
 
      call define_element_quadrature(itri, int_pts_diag, int_pts_tor)
-     call define_fields(itri, def_fields, 1, 0)
+     call define_fields(itri, def_fields, 1, 0, skip_hyper_update=.true.)
 
      do N=0,BNMAX
         ! A reduced sector only contains physical modes divisible by nperiods.
@@ -2950,6 +2998,9 @@ subroutine calculate_bh()
      end do
 
   end do
+
+!$omp end parallel do
+  call nvpl_blas_set_num_threads(init_threads)
 
   ! single batched allreduce over all harmonics
   call mpi_allreduce(bh_arr, bhtot_arr, BNMAX+1, MPI_DOUBLE_PRECISION, &
