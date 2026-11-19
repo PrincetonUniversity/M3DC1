@@ -114,7 +114,7 @@ module m3dc1_nint
 !$OMP THREADPRIVATE(vis79,vic79,vip79,for79,es179)
   vectype, dimension(MAX_PTS, OP_NUM) :: jt79, pit79, &
        eta79, etaRZ79,sig79, fy79, q79, cd79, totrad79, linerad79, bremrad79, ionrad79, reckrad79, recprad79, sie79, sii79, sir79
-!$OMP THREADPRIVATE(jt79,pit79,eta79,etaRZ79,sig79,fy79,cd79,totrad79,linerad79,bremrad79,ionrad79,reckrad79,recprad79,sie79,sii79,sir79)
+!$OMP THREADPRIVATE(jt79,pit79,eta79,etaRZ79,sig79,fy79,q79,cd79,totrad79,linerad79,bremrad79,ionrad79,reckrad79,recprad79,sie79,sii79,sir79)
   vectype, dimension(MAX_PTS, OP_NUM) :: bfp079, bfp179, bfpt79
 !$OMP THREADPRIVATE(bfp079,bfp179,bfpt79)
   vectype, dimension(MAX_PTS, OP_NUM) :: bf079, bf179, bft79
@@ -137,7 +137,7 @@ module m3dc1_nint
   vectype, dimension(MAX_PTS, OP_NUM) :: ti179, ti079, tit79
 !$OMP THREADPRIVATE(ti179,ti079,tit79)
   vectype, dimension(MAX_PTS, OP_NUM) :: q179, q079, qt79, qe179, qe079, qet79
-!$OMP THREADPRIVATE(q179,q079,qt79,qe079,qet79)
+!$OMP THREADPRIVATE(q179,q079,qt79,qe179,qe079,qet79)
 #ifdef USEPARTICLES
   vectype, dimension(MAX_PTS, OP_NUM) :: pfpar79, pfper79, pfpar079, pfper079
 !$OMP THREADPRIVATE(pfpar79,pfper79,pfpar079,pfper079)
