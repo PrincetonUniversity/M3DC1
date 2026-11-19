@@ -727,7 +727,8 @@ subroutine calculate_scalars()
   implicit none
  
   integer :: itri, numelms, def_fields, ier, init_threads, env_status
-  character(len=16) :: thread_setting
+  character(len=16) :: thread_setting, policy_setting
+  integer :: policy_status
   logical :: parallel_scalars
   integer :: is_edge(3)  ! is inode on boundary
   real :: n(2,3),tpifac,tpirzero, t0
@@ -831,6 +832,9 @@ subroutine calculate_scalars()
        ibootstrap.eq.0 .and. ipellet.eq.0 .and. ipforce.eq.0 .and. &
        icd_source.eq.0 .and. .not.density_source .and. &
        .not.momentum_source .and. .not.heat_source .and. .not.rad_source
+  call get_environment_variable('M3DC1_TRACE_OMP_POLICY',policy_setting,status=policy_status)
+  if(myrank.eq.0 .and. policy_status.eq.0 .and. trim(policy_setting).eq.'1') &
+       print *, 'SCALARS_OMP_POLICY', iresfunc, parallel_scalars, init_threads
   if(parallel_scalars .and. numelms.gt.0) then
      call define_element_quadrature(1,int_pts_diag,int_pts_tor)
      call define_fields(1,0,0,0)

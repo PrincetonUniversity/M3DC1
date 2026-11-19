@@ -1595,8 +1595,10 @@ subroutine define_transport_coefficients()
 
   integer :: itri, izone, izone_index
   integer :: numelms, def_fields,ier, init_threads, env_status
-  character(len=16) :: thread_setting
-  logical :: parallel_transport
+  character(len=16) :: thread_setting, policy_setting, validate_setting
+  integer :: policy_status, validate_status
+  real :: resistivity_diff_local, resistivity_diff_max, resistivity_scale_local, resistivity_scale_max
+  logical :: parallel_transport, parallel_resistivity
 
   logical, save :: first_time = .true.
   logical :: solve_sigma, solve_kappa, solve_kappar, solve_visc, solve_resistivity, &
@@ -1724,13 +1726,25 @@ subroutine define_transport_coefficients()
      read(thread_setting,*,iostat=env_status) init_threads
      if(env_status.ne.0 .or. init_threads.lt.1) init_threads = 1
   endif
-  ! Profile-backed transport functions can initialize shared splines and
-  ! source data. Use multiple workers only for the field-local model path.
-  parallel_transport = iresfunc.eq.4 .and. ivisfunc.eq.0 .and. &
+  ! Profile-backed resistivity models initialize a shared spline; retain
+  ! the serial path for those and for unaudited optional source models.
+  parallel_transport = resistivity_model_thread_safe(iresfunc) .and. ivisfunc.eq.0 .and. &
        ikappafunc.eq.0 .and. ikapparfunc.eq.0 .and. idenmfunc.eq.0 .and. &
        ibootstrap.eq.0 .and. ipellet.eq.0 .and. ipforce.eq.0 .and. &
        icd_source.eq.0 .and. .not.density_source .and. &
        .not.momentum_source .and. .not.heat_source .and. .not.rad_source
+  ! Source functions may initialize shared state.  Compute the resistivity
+  ! alone in parallel, then evaluate the sources and insert vectors serially.
+  parallel_resistivity = .not.parallel_transport .and. init_threads.gt.1 .and. &
+       resistivity_model_thread_safe(iresfunc) .and. ivisfunc.eq.0 .and. &
+       ikappafunc.eq.0 .and. ikapparfunc.eq.0 .and. idenmfunc.eq.0 .and. &
+       ibootstrap.eq.0 .and. ipellet.eq.0 .and. ipforce.eq.0 .and. &
+       icd_source.eq.0 .and. .not.density_source .and. .not.rad_source
+  call get_environment_variable('M3DC1_TRACE_OMP_POLICY',policy_setting,status=policy_status)
+  if(myrank.eq.0 .and. policy_status.eq.0 .and. trim(policy_setting).eq.'1') &
+       print *, 'TRANSPORT_OMP_POLICY', iresfunc, parallel_transport, init_threads
+  if(myrank.eq.0 .and. policy_status.eq.0 .and. trim(policy_setting).eq.'1') &
+       print *, 'RESISTIVITY_OMP_POLICY', iresfunc, parallel_resistivity, init_threads
   if(parallel_transport) then
      allocate(element_dofs(dofs_per_element,5,numelms))
      if(numelms.gt.0) then
@@ -1752,6 +1766,23 @@ subroutine define_transport_coefficients()
      enddo
 !$omp end parallel do
      call nvpl_blas_set_num_threads(init_threads)
+     call get_environment_variable('M3DC1_VALIDATE_RESISTIVITY_OMP',validate_setting,status=validate_status)
+     if(validate_status.eq.0 .and. trim(validate_setting).eq.'1') then
+        resistivity_diff_local = 0.
+        resistivity_scale_local = 0.
+        do itri=1,numelms
+           call define_element_quadrature(itri,int_pts_aux,5)
+           call define_fields(itri,def_fields,1,linear,skip_hyper_update=.true.)
+           call get_zone_index(itri,izone_index)
+           dofs = resistivity_func(izone_index)
+           resistivity_diff_local = max(resistivity_diff_local, &
+                maxval(abs(dofs-element_dofs(:,1,itri))))
+           resistivity_scale_local = max(resistivity_scale_local,maxval(abs(dofs)))
+        enddo
+        call MPI_Allreduce(resistivity_diff_local,resistivity_diff_max,1,MPI_DOUBLE_PRECISION,MPI_MAX,MPI_COMM_WORLD,ier)
+        call MPI_Allreduce(resistivity_scale_local,resistivity_scale_max,1,MPI_DOUBLE_PRECISION,MPI_MAX,MPI_COMM_WORLD,ier)
+        if(myrank.eq.0) print *, 'RESISTIVITY_OMP_COMPARE', iresfunc, resistivity_diff_max, resistivity_scale_max
+     endif
 
      do itri=1,numelms
         dofs = element_dofs(:,1,itri)
@@ -1777,6 +1808,41 @@ subroutine define_transport_coefficients()
      enddo
      deallocate(element_dofs)
   else
+  if(parallel_resistivity) then
+     allocate(element_dofs(dofs_per_element,1,numelms))
+     if(numelms.gt.0) then
+        call define_element_quadrature(1,int_pts_aux,5)
+        call define_fields(1,0,1,linear)
+     endif
+     call nvpl_blas_set_num_threads(1)
+!$omp parallel do num_threads(init_threads) schedule(static) default(shared) &
+!$omp private(itri,izone_index)
+     do itri=1,numelms
+        call define_element_quadrature(itri,int_pts_aux,5)
+        call define_fields(itri,def_fields,1,linear,skip_hyper_update=.true.)
+        call get_zone_index(itri,izone_index)
+        element_dofs(:,1,itri) = resistivity_func(izone_index)
+     enddo
+!$omp end parallel do
+     call nvpl_blas_set_num_threads(init_threads)
+     call get_environment_variable('M3DC1_VALIDATE_RESISTIVITY_OMP',validate_setting,status=validate_status)
+     if(validate_status.eq.0 .and. trim(validate_setting).eq.'1') then
+        resistivity_diff_local = 0.
+        resistivity_scale_local = 0.
+        do itri=1,numelms
+           call define_element_quadrature(itri,int_pts_aux,5)
+           call define_fields(itri,def_fields,1,linear,skip_hyper_update=.true.)
+           call get_zone_index(itri,izone_index)
+           dofs = resistivity_func(izone_index)
+           resistivity_diff_local = max(resistivity_diff_local, &
+                maxval(abs(dofs-element_dofs(:,1,itri))))
+           resistivity_scale_local = max(resistivity_scale_local,maxval(abs(dofs)))
+        enddo
+        call MPI_Allreduce(resistivity_diff_local,resistivity_diff_max,1,MPI_DOUBLE_PRECISION,MPI_MAX,MPI_COMM_WORLD,ier)
+        call MPI_Allreduce(resistivity_scale_local,resistivity_scale_max,1,MPI_DOUBLE_PRECISION,MPI_MAX,MPI_COMM_WORLD,ier)
+        if(myrank.eq.0) print *, 'RESISTIVITY_OMP_COMPARE', iresfunc, resistivity_diff_max, resistivity_scale_max
+     endif
+  endif
   do itri=1,numelms
 
      call define_element_quadrature(itri, int_pts_aux, 5)
@@ -1785,7 +1851,11 @@ subroutine define_transport_coefficients()
      call get_zone_index(itri, izone_index)
      izone = zone_type(izone_index)
 
-     dofs = resistivity_func(izone_index)
+     if(parallel_resistivity) then
+        dofs = element_dofs(:,1,itri)
+     else
+        dofs = resistivity_func(izone_index)
+     endif
      if(.not.solve_resistivity) solve_resistivity = any(dofs.ne.0.)
 
 !!$OMP CRITICAL
@@ -2004,6 +2074,7 @@ subroutine define_transport_coefficients()
    endif
 
   end do
+  if(parallel_resistivity) deallocate(element_dofs)
   endif
 
 
