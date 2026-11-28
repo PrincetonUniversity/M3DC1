@@ -1023,7 +1023,7 @@ contains
     integer :: inode(nodes_per_element), izone, i, j, jj
     integer :: inode2(nodes_per_element)
     integer :: in(2)
-    real :: x, phi, z, c(3)
+    real :: x, phi, z, c(3,3)
     logical :: is_bound(3), found_edge
 
     integer :: iedge(3), iedge2(3), izonedim, itri, ifaczone,ifaczonedim
@@ -1050,10 +1050,10 @@ contains
     do i=1,3
        if(present(tags)) then 
           call boundary_node(inode(i),is_bound(i),izone,idim(i), &
-               normal(:,i),c(i),x,phi,z,tags)
+               normal(:,i),c(:,i),x,phi,z,tags)
        else
           call boundary_node(inode(i),is_bound(i),izone,idim(i), &
-               normal(:,i),c(i),x,phi,z,BOUND_ANY)
+               normal(:,i),c(:,i),x,phi,z,BOUND_ANY)
        end if
     end do
 
