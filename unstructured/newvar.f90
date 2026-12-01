@@ -182,7 +182,7 @@ end subroutine apply_bc
   integer, intent(in), optional :: tags
 
   integer, parameter :: batch_elements = 128
-  integer :: numelms, itri, m, n, isize, ibegin, iend, init_threads
+  integer :: numelms, itri, m, n, isize, ibegin, iend
 
   vectype, dimension(dofs_per_element,dofs_per_element,2,2) :: temp
   vectype, allocatable :: element_mats(:,:,:,:,:)
@@ -208,7 +208,7 @@ end subroutine apply_bc
   numelms = local_elements()
   allocate(element_mats(dofs_per_element,dofs_per_element,isize,isize, &
        min(numelms,batch_elements)))
-  init_threads = get_init_threads()
+
   if(numelms.gt.0) then
      call define_element_quadrature(1,int_pts_main,5)
      call define_fields(1,0,1,0)
@@ -217,7 +217,7 @@ end subroutine apply_bc
   do ibegin=1,numelms,batch_elements
      iend = min(numelms,ibegin+batch_elements-1)
      call blas_serial_begin()
-!$omp parallel do num_threads(init_threads) schedule(static) default(shared) &
+!$omp parallel do num_threads(get_init_threads()) schedule(static) default(shared) &
 !$omp private(itri,temp)
      do itri=ibegin,iend
 
@@ -277,7 +277,7 @@ end subroutine apply_bc
      element_mats(:,:,:,:,itri-ibegin+1) = temp(:,:,1:isize,1:isize)
      end do
 !$omp end parallel do
-     call blas_serial_end(init_threads)
+     call blas_serial_end()
 
      do itri=ibegin,iend
      temp(:,:,1:isize,1:isize) = element_mats(:,:,:,:,itri-ibegin+1)

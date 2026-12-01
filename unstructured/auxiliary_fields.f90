@@ -337,7 +337,7 @@ subroutine calculate_temperatures(ilin, te, ti, pe, p, ne, nion, ieqsub)
   integer, intent(in) :: ilin    ! 0 = calculate only equilibrium part
   integer, intent(in) :: ieqsub  ! 1 = supplied fields are only perturbed parts
 
-  integer :: numelms, itri, i, init_threads
+  integer :: numelms, itri, i
 
 
   type(field_type) :: te_f, ti_f
@@ -359,13 +359,13 @@ endif
 
   numelms = local_elements()
   allocate(element_dofs(dofs_per_element,2,numelms))
-  init_threads = get_init_threads()
+
   if(numelms.gt.0) then
      call define_element_quadrature(1,int_pts_aux,5)
      call define_fields(1,0,1,0)
   endif
   call blas_serial_begin()
-!$omp parallel do num_threads(init_threads) schedule(static) default(shared) &
+!$omp parallel do num_threads(get_init_threads()) schedule(static) default(shared) &
 !$omp private(itri,i,dofs_te,dofs_ti)
   do itri=1,numelms
      call define_element_quadrature(itri, int_pts_aux, 5)
@@ -456,7 +456,7 @@ endif
      element_dofs(:,2,itri) = dofs_ti
   end do
 !$omp end parallel do
-  call blas_serial_end(init_threads)
+  call blas_serial_end()
   do itri=1,numelms
      call vector_insert_block(te_f%vec,itri,1,element_dofs(:,1,itri),VEC_ADD)
      call vector_insert_block(ti_f%vec,itri,1,element_dofs(:,2,itri),VEC_ADD)
@@ -704,7 +704,7 @@ subroutine calculate_auxiliary_fields(ilin)
      type(vector_type), pointer :: vec => null()
   end type diagnostic_vector_ref
   type(diagnostic_vector_ref) :: output_vectors(diagnostic_field_count)
-  integer :: i, itri, izone, ibegin, iend, islot, init_threads
+  integer :: i, itri, izone, ibegin, iend, islot
 
   logical :: parallel_output
   integer, dimension(MAX_PTS) :: mr
@@ -776,17 +776,16 @@ subroutine calculate_auxiliary_fields(ilin)
 
   numelms = local_elements()
 
-  init_threads = get_init_threads()
   ! The optional source, radiation, x-ray, and bootstrap paths retain their
   ! serial element loop until their helper routines have a separate audit.
   ! This diagnostic never requests FIELD_F. Heat and radiation source fields
   ! are only requested for temperature output. These sources therefore do not
   ! inhibit threading when their fields are not evaluated by this loop.
-  parallel_output = init_threads.gt.1 .and. ibootstrap.eq.0 .and. ikprad.eq.0 .and. &
+  parallel_output = get_init_threads().gt.1 .and. ibootstrap.eq.0 .and. ikprad.eq.0 .and. &
        xray_detector_enabled.eq.0 .and. .not.density_source .and. &
        (itemp_plot.ne.1 .or. (.not.heat_source .and. .not.rad_source))
   if(myrank.eq.0) print *, 'DIAGNOSTIC_OUTPUT_OMP_THREADS', &
-       merge(init_threads,1,parallel_output)
+       merge(get_init_threads(),1,parallel_output)
   if(parallel_output .and. numelms.gt.0) then
      allocate(element_values(dofs_per_element,diagnostic_field_count, &
           min(numelms,batch_elements)))
@@ -860,7 +859,7 @@ subroutine calculate_auxiliary_fields(ilin)
   do ibegin=1,numelms,batch_elements
      iend = min(numelms,ibegin+batch_elements-1)
      call blas_serial_begin()
-!$omp parallel do if(parallel_output) num_threads(init_threads) schedule(static) default(shared) &
+!$omp parallel do if(parallel_output) num_threads(get_init_threads()) schedule(static) default(shared) &
 !$omp private(itri,i,izone,mr,dofs)
      do itri=ibegin,iend
      call define_element_quadrature(itri, int_pts_aux, 5)
@@ -1435,7 +1434,7 @@ subroutine calculate_auxiliary_fields(ilin)
      end if
      end do
 !$omp end parallel do
-     call blas_serial_end(init_threads)
+     call blas_serial_end()
      if(parallel_output) then
         do itri=ibegin,iend
            do islot=1,diagnostic_field_count

@@ -79,11 +79,8 @@ Program Reducedquintic
   endif
 
   call initialize_thread_config()
-#ifdef _OPENMP
-  ! Keep the rest of initialization serial when only the element loops
-  ! are being studied with multiple OpenMP workers.
-  if(init_threads_overridden()) call OMP_SET_NUM_THREADS(1)
-#endif
+  ! Keep the default team serial when initialization uses an explicit override.
+  call configure_default_threads()
 
 #ifdef _OPENACC
   num_devices = acc_get_num_devices(acc_device_nvidia)
@@ -130,12 +127,8 @@ Program Reducedquintic
   ! OPENMP information
 #ifdef _OPENMP
 !$OMP PARALLEL
-     !total number of threads in the group
-     nthreads=OMP_GET_NUM_THREADS()
-     !id of this thread in the group
-     ithread=OMP_GET_THREAD_NUM()
      if(myrank.eq.0) &
-     write(*,1004) myrank,ithread,nthreads
+     write(*,1004) myrank,get_thread_id(),get_team_size()
 1004 format("rank",1x,i4,1x,'has OPENMP: the',1x,i4,1x,'th thread of',1x,i4,1x,'threads in this group.'/)
 !$OMP END PARALLEL
 #endif

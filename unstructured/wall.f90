@@ -21,7 +21,7 @@ contains
     implicit none
 
     type(matrix_type) :: wall_matrix
-    integer :: itri, numelms, ibound, ier, init_threads
+    integer :: itri, numelms, ibound, ier
 
     vectype, dimension(dofs_per_element, dofs_per_element) :: mat_dofs
     vectype, allocatable :: element_mats(:,:,:)
@@ -40,16 +40,15 @@ endif
 
     numelms = local_elements()
     allocate(element_mats(dofs_per_element,dofs_per_element,numelms))
-    init_threads = get_init_threads()
 
-    init_threads = get_wall_threads()
+
     if(numelms.gt.0) then
        call define_element_quadrature(1,int_pts_main,5)
        call define_fields(1,0,1,0)
     endif
 
     call blas_serial_begin()
-!$omp parallel do num_threads(init_threads) schedule(static) default(shared) &
+!$omp parallel do num_threads(get_wall_threads()) schedule(static) default(shared) &
 !$omp private(itri,mat_dofs)
     do itri=1, numelms
        call define_element_quadrature(itri,int_pts_main,5)
@@ -60,7 +59,7 @@ endif
        element_mats(:,:,itri) = mat_dofs
     end do
 !$omp end parallel do
-    call blas_serial_end(init_threads)
+    call blas_serial_end(get_wall_threads())
 
     do itri=1,numelms
        call apply_boundary_mask(itri, ibound, element_mats(:,:,itri), tags=BOUND_FIRSTWALL)

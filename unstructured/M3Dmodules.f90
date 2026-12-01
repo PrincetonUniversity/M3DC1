@@ -818,10 +818,6 @@ module m3dc1_omp
   use m3dc1_thread_config
   implicit none
   logical :: scalar_force_serial_override = .false.
-#ifdef _OPENMP
-  include 'omp_lib.h'
-  integer :: ithread, nthreads
-#endif
 contains
   pure logical function resistivity_model_thread_safe(model)
     integer, intent(in) :: model

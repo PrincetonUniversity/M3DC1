@@ -173,7 +173,7 @@ contains
    integer, intent(in) :: ipole                ! type of field to add
    integer, intent(out) :: ierr
 
-   integer :: numelms, k, itri, local_ierr, coil_threads
+   integer :: numelms, k, itri, local_ierr
 
    type(field_type) :: psi_vec
    vectype, dimension(dofs_per_element) :: dofs
@@ -192,14 +192,13 @@ contains
    allocate(element_dofs(dofs_per_element,numelms), element_error(numelms))
    element_error = 0
 
-   coil_threads = get_init_threads()
 
    call blas_serial_begin()
-!$omp parallel num_threads(coil_threads) default(shared) private(itri,k,dofs,g,local_ierr)
+!$omp parallel num_threads(get_init_threads()) default(shared) private(itri,k,dofs,g,local_ierr)
 #ifdef _OPENMP
 !$omp master
    if(myrank.eq.0 .and. .not.thread_count_reported) then
-      print *, 'COIL_OMP_THREADS', omp_get_num_threads()
+      print *, 'COIL_OMP_THREADS', get_team_size()
       thread_count_reported = .true.
    endif
 !$omp end master
@@ -226,7 +225,7 @@ contains
 !$omp end do
    deallocate(g)
 !$omp end parallel
-   call blas_serial_end(coil_threads)
+   call blas_serial_end()
 
     do itri=1,numelms
        if(element_error(itri).ne.0) then
@@ -253,10 +252,7 @@ contains
 subroutine gvect(r,z,npt,xi,zi,n,g,nmult,ierr)
   ! calculates derivatives wrt first argument
   use math
-  use m3dc1_thread_config, only: blas_serial_begin, blas_serial_end
-#ifdef _OPENMP
-  use omp_lib, only: omp_in_parallel
-#endif
+  use m3dc1_thread_config, only: blas_serial_begin, blas_serial_end, in_parallel_region
 
   implicit none
 
@@ -293,9 +289,7 @@ subroutine gvect(r,z,npt,xi,zi,n,g,nmult,ierr)
      ! Each coil writes a distinct slice of g. The initialization element
      ! loop already has an OpenMP team, so do not create a nested team there.
      parallel_coils = n.gt.1
-#ifdef _OPENMP
-     if(omp_in_parallel()) parallel_coils = .false.
-#endif
+     if(in_parallel_region()) parallel_coils = .false.
      call blas_serial_begin()
 !$omp parallel do if(parallel_coils) default(shared) &
 !$omp private(i,rpxi,rxi,zmzi,rksq,rk,sqrxi,x,ce,ck,term1,term2)

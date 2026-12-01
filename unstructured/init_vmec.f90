@@ -41,7 +41,7 @@ contains
     type(field_type) :: psi_f, bf_f, bfp_f, bz_f, den_f, te_f, pexternal_f
     type(field_type) :: p_f 
     integer :: itri, numelms, ifpbound, ier, ipsibound, ipsifpbound, i, k1
-    integer :: ibegin, iend, islot, batch_size, init_threads
+    integer :: ibegin, iend, islot, batch_size
 
     real :: hyper_fac, compute_wall, insert_wall, wall_start
     vectype, dimension(dofs_per_element,dofs_per_element,2,2) :: temp
@@ -121,8 +121,7 @@ contains
 
     numelms = local_elements()
 
-    init_threads = get_init_threads()
-    if(init_threads.gt.1) then
+    if(get_init_threads().gt.1) then
       ! define_fields refreshes these rank-wide values on every element.
       if(ihypdx.eq.0) then
         hyper_fac = 1.
@@ -144,11 +143,11 @@ contains
     do ibegin=1,numelms,batch_size
       iend = min(numelms,ibegin+batch_size-1)
       if(myrank.eq.0 .and. itimer.eq.1) wall_start = vmec_wall_time()
-!$omp parallel do if(init_threads.gt.1) num_threads(init_threads) &
+!$omp parallel do if(get_init_threads().gt.1) num_threads(get_init_threads()) &
 !$omp schedule(dynamic,1) default(shared) private(itri,islot)
       do itri=ibegin,iend
         islot = itri-ibegin+1
-        call vmec_compute_element(itri,init_threads.gt.1,element_values(islot))
+        call vmec_compute_element(itri,get_init_threads().gt.1,element_values(islot))
       enddo
 !$omp end parallel do
       if(myrank.eq.0 .and. itimer.eq.1) then
@@ -197,7 +196,7 @@ contains
            insert_wall = insert_wall + vmec_wall_time()-wall_start
     enddo
     deallocate(element_values)
-    if(init_threads.gt.1) call blas_serial_end(init_threads)
+    if(get_init_threads().gt.1) call blas_serial_end()
     if(myrank.eq.0 .and. itimer.eq.1) then
       print *, '  VMEC ELEMENT COMPUTE WALL ', compute_wall
       print *, '  VMEC ELEMENT INSERT WALL ', insert_wall

@@ -22,7 +22,7 @@ contains
     type(matrix_type) :: st_matrix 
     integer :: itri, numelms, ier
     integer :: inode, numnodes, ibegin, iend, islot
-    integer :: init_threads, batch_size
+    integer :: batch_size
 
     real :: hyper_fac, compute_wall, insert_wall, wall_start, phase_start
     vectype, dimension(dofs_per_element) :: rst_dofs, zst_dofs
@@ -46,9 +46,8 @@ contains
 
     numelms = local_elements()
 
-    init_threads = get_init_threads()
 
-    if(init_threads.gt.1 .and. numelms.gt.0) then
+    if(get_init_threads().gt.1 .and. numelms.gt.0) then
       compute_wall = 0.
       insert_wall = 0.
       ! Set the rank-wide coefficients once before workers evaluate elements.
@@ -73,7 +72,7 @@ contains
 #ifdef _OPENMP
         if(myrank.eq.0 .and. itimer.eq.1) wall_start = geometry_wall_time()
 #endif
-!$omp parallel do num_threads(init_threads) schedule(dynamic,1) default(shared) &
+!$omp parallel do num_threads(get_init_threads()) schedule(dynamic,1) default(shared) &
 !$omp private(itri,islot)
         do itri=ibegin,iend
           islot = itri-ibegin+1
@@ -99,7 +98,7 @@ contains
              insert_wall = insert_wall + geometry_wall_time()-wall_start
 #endif
       enddo
-      call blas_serial_end(init_threads)
+      call blas_serial_end()
       if(myrank.eq.0 .and. itimer.eq.1) then
         print *, '  GEOMETRY ELEMENT COMPUTE WALL ', compute_wall
         print *, '  GEOMETRY ELEMENT INSERT WALL ', insert_wall

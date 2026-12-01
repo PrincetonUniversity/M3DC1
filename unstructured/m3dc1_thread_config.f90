@@ -1,7 +1,8 @@
 ! Per-rank OpenMP policy and optional NVPL thread control.
 module m3dc1_thread_config
 #ifdef _OPENMP
-  use omp_lib, only: omp_get_max_threads
+  use omp_lib, only: omp_get_max_threads, omp_in_parallel, omp_get_num_threads, &
+       omp_get_thread_num, omp_set_num_threads
 #endif
   implicit none
   private
@@ -9,6 +10,7 @@ module m3dc1_thread_config
   logical, save :: configured = .false., init_override = .false.
   public :: initialize_thread_config, get_init_threads, get_wall_threads
   public :: init_threads_overridden, blas_serial_begin, blas_serial_end
+  public :: in_parallel_region, get_team_size, get_thread_id, configure_default_threads
 contains
   subroutine initialize_thread_config()
     integer :: status, value
@@ -53,6 +55,33 @@ contains
     if(.not.configured) call initialize_thread_config()
     overridden = init_override
   end function init_threads_overridden
+
+  logical function in_parallel_region() result(active)
+    active = .false.
+#ifdef _OPENMP
+    active = omp_in_parallel()
+#endif
+  end function in_parallel_region
+
+  integer function get_team_size() result(n)
+    n = 1
+#ifdef _OPENMP
+    n = omp_get_num_threads()
+#endif
+  end function get_team_size
+
+  integer function get_thread_id() result(id)
+    id = 0
+#ifdef _OPENMP
+    id = omp_get_thread_num()
+#endif
+  end function get_thread_id
+
+  subroutine configure_default_threads()
+#ifdef _OPENMP
+    if(init_threads_overridden()) call omp_set_num_threads(1)
+#endif
+  end subroutine configure_default_threads
 
   subroutine blas_serial_begin()
     call nvpl_blas_set_num_threads(1)

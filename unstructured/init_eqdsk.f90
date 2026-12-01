@@ -23,7 +23,7 @@ subroutine eqdsk_init()
 
   implicit none
 
-  integer :: l, ll, ierr, itri, k, numelms, init_threads
+  integer :: l, ll, ierr, itri, k, numelms
 
   real :: dpsi, ffp2, pp2
   vectype, parameter ::  negone = -1
@@ -110,7 +110,7 @@ subroutine eqdsk_init()
 
     numelms = local_elements()
     allocate(element_dofs(dofs_per_element,4,numelms))
-    init_threads = get_init_threads()
+
 
     do k=0,1
        psi_vec = 0.
@@ -126,7 +126,7 @@ subroutine eqdsk_init()
        endif
 
        call blas_serial_begin()
-!$omp parallel do num_threads(init_threads) schedule(static) private(itri,dofs)
+!$omp parallel do num_threads(get_init_threads()) schedule(static) private(itri,dofs)
        do itri=1,numelms
           call define_element_quadrature(itri,int_pts_main,int_pts_tor)
           call define_fields(itri,0,1,0,skip_hyper_update=.true.)
@@ -158,7 +158,7 @@ subroutine eqdsk_init()
           element_dofs(:,4,itri) = dofs
        end do
 !$omp end parallel do
-       call blas_serial_end(init_threads)
+       call blas_serial_end()
 
        do itri=1,numelms
           call vector_insert_block(psi_vec%vec,itri,1,element_dofs(:,1,itri),VEC_ADD)

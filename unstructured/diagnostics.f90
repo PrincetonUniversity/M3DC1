@@ -816,7 +816,7 @@ subroutine calculate_scalars()
 
   implicit none
  
-  integer :: itri, numelms, def_fields, ier, init_threads
+  integer :: itri, numelms, def_fields, ier
   character(len=16) :: policy_setting, force_serial_setting
   integer :: policy_status, force_serial_status
   logical :: parallel_scalars
@@ -906,7 +906,6 @@ subroutine calculate_scalars()
 
   if(ipellet.ne.0) call calculate_Lor_vol
 
-  init_threads = get_init_threads()
   ! Keep unaudited optional models serial. Boundary contributions are
   ! accumulated separately in original order to preserve nfluxv semantics.
   parallel_scalars = ipellet_abl.eq.0 .and. gyro.eq.0 .and. ikprad.eq.0 .and. &
@@ -920,13 +919,13 @@ subroutine calculate_scalars()
   if(scalar_force_serial_override) parallel_scalars = .false.
   call get_environment_variable('M3DC1_TRACE_OMP_POLICY',policy_setting,status=policy_status)
   if(myrank.eq.0 .and. policy_status.eq.0 .and. trim(policy_setting).eq.'1') &
-       print *, 'SCALARS_OMP_POLICY', iresfunc, parallel_scalars, init_threads
+       print *, 'SCALARS_OMP_POLICY', iresfunc, parallel_scalars, get_init_threads()
   if(parallel_scalars .and. numelms.gt.0) then
      call define_element_quadrature(1,int_pts_diag,int_pts_tor)
      call define_fields(1,0,0,0)
   endif
   call blas_serial_begin()
-!$omp parallel do if(parallel_scalars) num_threads(init_threads) schedule(static) default(shared) &
+!$omp parallel do if(parallel_scalars) num_threads(get_init_threads()) schedule(static) default(shared) &
 !$omp private(itri,mr,co,sn,is_edge,n,iedge,idim,izone,izonedim,izone_ind,i,j,ip,t0) &
 !$omp reduction(+:ekinp,ekinpd,ekinph,ekint,ekintd,ekinth,ekin3,ekin3d,ekin3h,wallcur) &
 !$omp reduction(+:emagp,emagpd,emagph,emagt,emagtd,emagth,emag3,area,parea,totcur,pcur) &
@@ -1306,7 +1305,7 @@ subroutine calculate_scalars()
      end do
      enddo
   endif
-  call blas_serial_end(init_threads)
+  call blas_serial_end()
 
   call distribute_scalars
 
@@ -2563,7 +2562,7 @@ subroutine calculate_ke()
   use math
 
   implicit none
-  integer :: itri, numelms, def_fields, init_threads
+  integer :: itri, numelms, def_fields
 
   real :: ketotal, fac
   integer :: ier, k, l, numnodes, N, icounter_t
@@ -2631,7 +2630,7 @@ subroutine calculate_ke()
   if(numvar.ge.3) def_fields = def_fields + FIELD_CHI
   ! calculate R, phi, Z components of velocity
   numelms = local_elements()
-  init_threads = get_init_threads()
+
   if(numelms.gt.0) then
      call define_element_quadrature(1,int_pts_diag,int_pts_tor)
      call define_fields(1,0,1,0)
@@ -2645,7 +2644,7 @@ subroutine calculate_ke()
   call blas_serial_begin()
   do ibegin=1,numelms,component_batch_size
      iend = min(numelms,ibegin+component_batch_size-1)
-!$omp parallel do if(init_threads.gt.1) num_threads(init_threads) schedule(static) default(shared) &
+!$omp parallel do if(get_init_threads().gt.1) num_threads(get_init_threads()) schedule(static) default(shared) &
 !$omp private(itri,islot)
      do itri=ibegin,iend
         islot = itri-ibegin+1
@@ -2683,7 +2682,7 @@ subroutine calculate_ke()
         call vector_insert_block(vp_field%vec,itri,1,component_dofs(:,3,islot),VEC_ADD)
      enddo
   enddo
-  call blas_serial_end(init_threads)
+  call blas_serial_end()
   if(component_validate_status.eq.0 .and. trim(component_validate_setting).eq.'1') then
      call mpi_allreduce(component_diff_local,component_diff_max,1,MPI_DOUBLE_PRECISION,MPI_MAX,mpi_comm_world,ier)
      call mpi_allreduce(component_scale_local,component_scale_max,1,MPI_DOUBLE_PRECISION,MPI_MAX,mpi_comm_world,ier)
@@ -2783,13 +2782,12 @@ subroutine calculate_ke()
   def_fields = FIELD_N
   numelms = local_elements()
 
-  init_threads = get_init_threads()
   if(numelms.gt.0) then
      call define_element_quadrature(1,int_pts_diag,int_pts_tor)
      call define_fields(1,0,1,0)
   endif
   call blas_serial_begin()
-!$omp parallel do num_threads(init_threads) schedule(static) default(shared) &
+!$omp parallel do num_threads(get_init_threads()) schedule(static) default(shared) &
 !$omp private(itri,N,izone,izonedim,izone_ind) reduction(+:ke_arr)
   do itri=1,numelms
      call m3dc1_ent_getgeomclass(2, itri-1,izonedim,izone_ind)
@@ -2854,7 +2852,7 @@ subroutine calculate_ke()
   end do
 
 !$omp end parallel do
-  call blas_serial_end(init_threads)
+  call blas_serial_end()
 
 
   ! single batched allreduce over all harmonics
@@ -2942,7 +2940,7 @@ subroutine calculate_bh()
   use boundary_conditions
   use math
   implicit none
-  integer :: itri, numelms, def_fields, init_threads
+  integer :: itri, numelms, def_fields
 
   real:: bhtotal, fac
   integer :: ier, k, l, numnodes, N, icounter_t
@@ -3007,7 +3005,7 @@ subroutine calculate_bh()
   if(numvar.ge.2) def_fields = def_fields + FIELD_I 
   ! calculate R, phi, Z components of magnetic field 
   numelms = local_elements()
-  init_threads = get_init_threads()
+
   if(numelms.gt.0) then
      call define_element_quadrature(1,int_pts_diag,int_pts_tor)
      call define_fields(1,0,1,0)
@@ -3021,7 +3019,7 @@ subroutine calculate_bh()
   call blas_serial_begin()
   do ibegin=1,numelms,component_batch_size
      iend = min(numelms,ibegin+component_batch_size-1)
-!$omp parallel do if(init_threads.gt.1) num_threads(init_threads) schedule(static) default(shared) &
+!$omp parallel do if(get_init_threads().gt.1) num_threads(get_init_threads()) schedule(static) default(shared) &
 !$omp private(itri,islot)
      do itri=ibegin,iend
         islot = itri-ibegin+1
@@ -3059,7 +3057,7 @@ subroutine calculate_bh()
         call vector_insert_block(bp_field%vec,itri,1,component_dofs(:,3,islot),VEC_ADD)
      enddo
   enddo
-  call blas_serial_end(init_threads)
+  call blas_serial_end()
   if(component_validate_status.eq.0 .and. trim(component_validate_setting).eq.'1') then
      call mpi_allreduce(component_diff_local,component_diff_max,1,MPI_DOUBLE_PRECISION,MPI_MAX,mpi_comm_world,ier)
      call mpi_allreduce(component_scale_local,component_scale_max,1,MPI_DOUBLE_PRECISION,MPI_MAX,mpi_comm_world,ier)
@@ -3167,13 +3165,12 @@ subroutine calculate_bh()
   def_fields = 0
   numelms = local_elements()
 
-  init_threads = get_init_threads()
   if(numelms.gt.0) then
      call define_element_quadrature(1,int_pts_diag,int_pts_tor)
      call define_fields(1,0,1,0)
   endif
   call blas_serial_begin()
-!$omp parallel do num_threads(init_threads) schedule(static) default(shared) &
+!$omp parallel do num_threads(get_init_threads()) schedule(static) default(shared) &
 !$omp private(itri,N,izone,izonedim,izone_ind) reduction(+:bh_arr)
   do itri=1,numelms
      call m3dc1_ent_getgeomclass(2, itri-1,izonedim,izone_ind)
@@ -3233,7 +3230,7 @@ subroutine calculate_bh()
   end do
 
 !$omp end parallel do
-  call blas_serial_end(init_threads)
+  call blas_serial_end()
 
 
   ! single batched allreduce over all harmonics

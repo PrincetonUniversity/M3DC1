@@ -1594,7 +1594,7 @@ subroutine define_transport_coefficients()
 
 
   integer :: itri, izone, izone_index
-  integer :: numelms, def_fields,ier, init_threads
+  integer :: numelms, def_fields,ier
   character(len=16) :: policy_setting, validate_setting
   integer :: policy_status, validate_status
   real :: resistivity_diff_local, resistivity_diff_max, resistivity_scale_local, resistivity_scale_max
@@ -1718,7 +1718,7 @@ subroutine define_transport_coefficients()
   
   ! Calculate RHS
   numelms = local_elements()
-  init_threads = get_init_threads()
+
   ! Profile-backed resistivity models initialize a shared spline; retain
   ! the serial path for those and for unaudited optional source models.
   parallel_transport = resistivity_model_thread_safe(iresfunc) .and. ivisfunc.eq.0 .and. &
@@ -1730,7 +1730,7 @@ subroutine define_transport_coefficients()
        (iread_heatsource.eq.0 .and. iheat_sink.eq.0))
   ! Source functions may initialize shared state.  Compute the resistivity
   ! alone in parallel, then evaluate the sources and insert vectors serially.
-  parallel_resistivity = .not.parallel_transport .and. init_threads.gt.1 .and. &
+  parallel_resistivity = .not.parallel_transport .and. get_init_threads().gt.1 .and. &
        resistivity_model_thread_safe(iresfunc) .and. ivisfunc.eq.0 .and. &
        ikappafunc.eq.0 .and. ikapparfunc.eq.0 .and. idenmfunc.eq.0 .and. &
        ibootstrap.eq.0 .and. ipellet.eq.0 .and. ipforce.eq.0 .and. &
@@ -1740,11 +1740,11 @@ subroutine define_transport_coefficients()
   parallel_sources = parallel_resistivity .and. iread_heatsource.eq.0 .and. iheat_sink.eq.0
   call get_environment_variable('M3DC1_TRACE_OMP_POLICY',policy_setting,status=policy_status)
   if(myrank.eq.0 .and. policy_status.eq.0 .and. trim(policy_setting).eq.'1') &
-       print *, 'TRANSPORT_OMP_POLICY', iresfunc, parallel_transport, init_threads
+       print *, 'TRANSPORT_OMP_POLICY', iresfunc, parallel_transport, get_init_threads()
   if(myrank.eq.0 .and. policy_status.eq.0 .and. trim(policy_setting).eq.'1') &
-       print *, 'RESISTIVITY_OMP_POLICY', iresfunc, parallel_resistivity, init_threads
+       print *, 'RESISTIVITY_OMP_POLICY', iresfunc, parallel_resistivity, get_init_threads()
   if(myrank.eq.0 .and. policy_status.eq.0 .and. trim(policy_setting).eq.'1') &
-       print *, 'TRANSPORT_SOURCE_OMP_POLICY', parallel_sources, init_threads
+       print *, 'TRANSPORT_SOURCE_OMP_POLICY', parallel_sources, get_init_threads()
   if(parallel_transport) then
      allocate(element_dofs(dofs_per_element,7,numelms))
      if(numelms.gt.0) then
@@ -1752,7 +1752,7 @@ subroutine define_transport_coefficients()
         call define_fields(1,0,1,linear)
      endif
      call blas_serial_begin()
-!$omp parallel do num_threads(init_threads) schedule(static) default(shared) &
+!$omp parallel do num_threads(get_init_threads()) schedule(static) default(shared) &
 !$omp private(itri,izone_index,izone)
      do itri=1,numelms
         call define_element_quadrature(itri,int_pts_aux,5)
@@ -1768,7 +1768,7 @@ subroutine define_transport_coefficients()
         if(heat_source) element_dofs(:,7,itri) = q_func(izone)
      enddo
 !$omp end parallel do
-     call blas_serial_end(init_threads)
+     call blas_serial_end()
      call get_environment_variable('M3DC1_VALIDATE_RESISTIVITY_OMP',validate_setting,status=validate_status)
      if(validate_status.eq.0 .and. trim(validate_setting).eq.'1') then
         resistivity_diff_local = 0.
@@ -1851,7 +1851,7 @@ subroutine define_transport_coefficients()
         call define_fields(1,0,1,linear)
      endif
      call blas_serial_begin()
-!$omp parallel do num_threads(init_threads) schedule(static) default(shared) &
+!$omp parallel do num_threads(get_init_threads()) schedule(static) default(shared) &
 !$omp private(itri,izone_index,izone)
      do itri=1,numelms
         call define_element_quadrature(itri,int_pts_aux,5)
@@ -1865,7 +1865,7 @@ subroutine define_transport_coefficients()
         endif
      enddo
 !$omp end parallel do
-     call blas_serial_end(init_threads)
+     call blas_serial_end()
      call get_environment_variable('M3DC1_VALIDATE_RESISTIVITY_OMP',validate_setting,status=validate_status)
      if(validate_status.eq.0 .and. trim(validate_setting).eq.'1') then
         resistivity_diff_local = 0.
