@@ -79,45 +79,66 @@ contains
   subroutine create_newvar_matrices
     use sparse
     use basic
+    use nvtx_ranges
 
     ! assign the proper reference indicies to each matrix
     call set_newvar_indices
 
+    call nvtx_push('newvar Dirichlet mass matrix')
     call create_newvar_matrix(mass_mat_lhs_dc, NV_DCBOUND,NV_I_MATRIX, 1)
+    call nvtx_pop()
+    call nvtx_push('newvar mass matrix')
     call create_newvar_matrix(mass_mat_lhs,    NV_NOBOUND,NV_I_MATRIX, 1)
+    call nvtx_pop()
+    call nvtx_push('newvar Dirichlet GS RHS matrix')
     call create_newvar_matrix(gs_mat_rhs_dc,   NV_DCBOUND,NV_GS_MATRIX,0)
+    call nvtx_pop()
 
 #if defined(USE3D) || defined(USECOMPLEX)
+    call nvtx_push('newvar toroidal matrix')
     call create_newvar_matrix(dp_mat_rhs_bfp,  NV_NOBOUND,NV_IP_MATRIX,0)
+    call nvtx_pop()
 #endif
 
     if(inocurrent_tor.eq.0) then
+       call nvtx_push('newvar GS RHS matrix')
        call create_newvar_matrix(gs_mat_rhs,  NV_NOBOUND,NV_GS_MATRIX, 0)
+       call nvtx_pop()
     endif
 
 
     if((i3d.eq.1 .or. ifout.eq.1) .and. numvar.ge.2) then
        if(ifbound.eq.1) then
+          call nvtx_push('newvar BF Dirichlet matrices')
           call create_newvar_matrix(bf_mat_lhs, &
                NV_DCBOUND, NV_BF_MATRIX, 1)
           call create_newvar_matrix(mass_mat_rhs_bf, NV_DCBOUND, &
                NV_I_MATRIX,  0)
+          call nvtx_pop()
        else if(ifbound.eq.2) then
+          call nvtx_push('newvar BF Neumann matrices')
           call create_newvar_matrix(bf_mat_lhs, &
                NV_NMBOUND, NV_BF_MATRIX, 1)
           call create_newvar_matrix(mass_mat_rhs_bf, NV_NMBOUND, &
                NV_I_MATRIX,  0)
+          call nvtx_pop()
        end if
     endif
 
     if(jadv.eq.1 .and. hyper.ne.0. .and. imp_hyper.eq.0) then
+       call nvtx_push('newvar hyperviscosity matrices')
        call create_newvar_matrix(s10_mat, NV_SJBOUND, NV_SJ_MATRIX, 1)
        call create_newvar_matrix(d10_mat, NV_SJBOUND, NV_SJ_MATRIX, 0)
+       call nvtx_pop()
     endif
+        call nvtx_push('newvar potential matrix')
         call create_newvar_matrix(pot2_mat_lhs,NV_DCBOUND, NV_DP_MATRIX,1)
+        call nvtx_pop()
 
     if(igs.ne.0) then
+       call nvtx_push('newvar mass RHS matrix')
        call create_newvar_matrix(mass_mat_rhs,NV_NOBOUND,NV_I_MATRIX, 0)
+       call nvtx_pop()
     endif
   end subroutine create_newvar_matrices
 
@@ -168,6 +189,7 @@ end subroutine apply_bc
   use m3dc1_nint
   use boundary_conditions
   use m3dc1_omp
+  use nvtx_ranges
 
   implicit none
 
@@ -189,6 +211,7 @@ end subroutine apply_bc
   type(vector_type) :: rhs2
 
   ! determine the size of the matrix
+  call nvtx_push('newvar create matrix')
   select case(itype)
   case(NV_SJ_MATRIX)
      isize = 2
@@ -214,8 +237,10 @@ end subroutine apply_bc
      call define_fields(1,0,1,0)
   endif
 
+  call nvtx_push('newvar element assembly')
   do ibegin=1,numelms,batch_elements
      iend = min(numelms,ibegin+batch_elements-1)
+     call nvtx_push('newvar element computation')
      call blas_serial_begin()
 !$omp parallel do num_threads(get_init_threads()) schedule(static) default(shared) &
 !$omp private(itri,temp)
@@ -278,7 +303,9 @@ end subroutine apply_bc
      end do
 !$omp end parallel do
      call blas_serial_end()
+     call nvtx_pop()
 
+     call nvtx_push('newvar buffered insertion')
      do itri=ibegin,iend
      temp(:,:,1:isize,1:isize) = element_mats(:,:,:,:,itri-ibegin+1)
      select case(ibound)
@@ -310,22 +337,29 @@ end subroutine apply_bc
         end do
      end do
      end do
+     call nvtx_pop()
   enddo
+  call nvtx_pop()
 
   deallocate(element_mats)
 
   ! apply boundary conditions
   if(is_lhs .eq. 1 .and. ibound.ne.NV_NOBOUND) then
+     call nvtx_push('newvar boundary conditions')
      if(myrank.eq.0 .and. iprint.ge.2) print *, ' applying bcs...'
      call flush(mat%mat)
      call create_vector(rhs2, isize)
      call apply_bc(rhs2, ibound, rhs2, mat%mat)
      call destroy_vector(rhs2)
+     call nvtx_pop()
   end if
 
+  call nvtx_push('newvar matrix finalize')
   call finalize(mat%mat)
+  call nvtx_pop()
 
   if(myrank.eq.0 .and. iprint.ge.2) print *, ' done.'
+  call nvtx_pop()
 
 end subroutine create_newvar_matrix
 

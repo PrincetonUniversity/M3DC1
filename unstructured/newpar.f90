@@ -30,6 +30,7 @@ Program Reducedquintic
   use hypervisc
   use runaway_advection
   use signal_handler
+  use nvtx_ranges
 #ifdef _OPENACC
   use openacc
 #endif
@@ -134,14 +135,19 @@ Program Reducedquintic
 #endif
 
   if(myrank.eq.0) call second_new(phase_wall_start)
+  call nvtx_push('solver setup')
 #ifdef USESCOREC
+  call nvtx_push('SCOREC domain initialization')
   call m3dc1_domain_init()
+  call nvtx_pop()
 #endif
 
 #ifndef M3DC1_TRILINOS
   ! Initialize PETSc
   if(myrank.eq.0) print *, 'Initializing PETSc...'
+  call nvtx_push('PETSc initialization')
   call PetscInitialize(PETSC_NULL_CHARACTER, ier)
+  call nvtx_pop()
   if (ier /= 0) then
      print *,'Error in PetscInitialize:',ier
      call safestop(1)
@@ -158,7 +164,9 @@ Program Reducedquintic
 
   ! read input file
   if(myrank.eq.0) print *, ' Reading input'
+  call nvtx_push('read input')
   call input
+  call nvtx_pop()
 
 !if using SCOREC set adapt verbosity output if iprint.ge.1
   if (iprint.ge.1) then
@@ -173,51 +181,76 @@ Program Reducedquintic
   call m3dc1_matrix_setassembleoption(imatassemble)
 #endif
 
+  call nvtx_push('load mesh')
   call load_mesh
+  call nvtx_pop()
 
+  call nvtx_push('mesh normal and curvature output')
   call print_normal_curv()
+  call nvtx_pop()
 !  call print_node_data
 !  call safestop(1)
 
   ! allocate arrays
   if(myrank.eq.0 .and. iprint.ge.1) print *, ' Allocating arrays'
+  call nvtx_push('allocate and initialize variables')
+  call nvtx_push('allocate solver arrays')
   call space(1)
+  call nvtx_pop()
 
   sparse_initialized = .true.
 
   ! initialize variables
   if(myrank.eq.0 .and. iprint.ge.1) print *, ' Initializing variables'
+  call nvtx_push('initialize solver variables')
   call init
+  call nvtx_pop()
+  call nvtx_pop()
 
   ! output info about simulation to be run
+  call nvtx_push('print simulation info')
   call print_info
+  call nvtx_pop()
 
 #ifdef USEST 
   if (igeometry.eq.1) then
      ! calculate rst & zst fields
      if(myrank.eq.0 .and. iprint.ge.1) print *, ' Calculating geometry'
+     call nvtx_push('initial geometry first solve')
      call calc_geometry 
+     call nvtx_pop()
      ! recalculate ctri such that DoFs are in physical derivatives 
      if(myrank.eq.0 .and. iprint.ge.1) print *, ' Redoing tridef'
+     call nvtx_push('initial geometry tridef')
      call tridef
+     call nvtx_pop()
      ! recalculate rst & zst fields using new ctri 
      if(myrank.eq.0 .and. iprint.ge.1) print *, ' Recalculating geometry'
+     call nvtx_push('initial geometry second solve')
      call calc_geometry 
+     call nvtx_pop()
   end if
 #endif
 
   ! create the newvar matrices
   ! ~~~~~~~~~~~~~~~~~~~~~~~~~~
   if(myrank.eq.0 .and. iprint.ge.1) print *, ' Generating newvar matrices'
+  call nvtx_push('create newvar matrices')
   call create_newvar_matrices
+  call nvtx_pop()
 
+  call nvtx_push('calculate wall distance')
   call calc_wall_dist
+  call nvtx_pop()
 
   ! Set initial conditions either from restart file
   ! or from initialization routine
   ! ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
   ! initialize output for HDF5 and C1ke
+  call nvtx_push('initialize output')
   call initialize_output ()
+  call nvtx_pop()
+  call nvtx_pop()
   if(myrank.eq.0 .and. itimer.eq.1) then
      call second_new(phase_wall_end)
      print *, '  INITIAL PHASE WALL solver setup ', phase_wall_end-phase_wall_start
@@ -234,7 +267,9 @@ Program Reducedquintic
 
      if(myrank.eq.0 .and. iprint.ge.1) print *, ' Defining initial conditions'
      if(myrank.eq.0 .and. itimer.eq.1) call second_new(phase_wall_start)
+     call nvtx_push('initial conditions')
      call initial_conditions
+     call nvtx_pop()
      if(myrank.eq.0 .and. itimer.eq.1) then
         call second_new(phase_wall_end)
         print *, '  INITIAL PHASE WALL initial conditions ', phase_wall_end-phase_wall_start
@@ -295,7 +330,9 @@ Program Reducedquintic
      if(myrank.eq.0 .and. iprint.ge.1) &
           print *, " Writing simulation parameters"
      
+     call nvtx_push('write simulation parameters')
      call hdf5_write_parameters(ier)
+     call nvtx_pop()
   end if
 
 #ifdef USEPARTICLES
@@ -307,6 +344,7 @@ Program Reducedquintic
   ! output equilibrium time slice
   ! ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
   if(ntime.eq.0 .or. (ntime.eq.ntime0 .and. eqsubtract.eq.1)) then
+     call nvtx_push('write equilibrium time slice')
 
      if(eqsubtract.eq.1) then
         if(myrank.eq.0 .and. iprint.ge.2) print *, "  transport coefficients"
@@ -317,14 +355,17 @@ Program Reducedquintic
      end if
 
      call hdf5_write_time_slice(1,ier)
+     call nvtx_pop()
   end if
 
 
   ! combine the equilibrium and perturbed fields of linear=0
   ! unless eqsubtract = 1
   if(eqsubtract.eq.0) then
+     call nvtx_push('combine equilibrium fields')
      call add(field_vec, field0_vec)
      field0_vec = 0.
+     call nvtx_pop()
   endif
 
 
@@ -332,9 +373,17 @@ Program Reducedquintic
   ! ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
   if(myrank.eq.0 .and. iprint.ge.2) print *, "  transport coefficients"
   if(myrank.eq.0 .and. itimer.eq.1) call second_new(phase_wall_start)
+  call nvtx_push('initial derived quantities')
+  call nvtx_push('initial LCFS search')
   call find_lcfs()
+  call nvtx_pop()
+  call nvtx_push('initial transport coefficients')
   call define_transport_coefficients
+  call nvtx_pop()
+  call nvtx_push('initial auxiliary quantities')
   call derived_quantities(1)
+  call nvtx_pop()
+  call nvtx_pop()
   if(myrank.eq.0 .and. itimer.eq.1) then
      call second_new(phase_wall_end)
      print *, '  INITIAL PHASE WALL derived quantities ', phase_wall_end-phase_wall_start
@@ -343,6 +392,7 @@ Program Reducedquintic
   ! Adapt the mesh
   ! ~~~~~~~~~~~~~~
 #ifdef USESCOREC
+  call nvtx_push('initial mesh adaptation')
   ! iadapt_writevtk=1, write the initial mesh before adaptation
   if (iadapt.gt.0 .and. iadapt_writevtk .eq. 1) then
     write(mesh_file_name,"(A7,A)") 'initial', 0
@@ -355,6 +405,7 @@ Program Reducedquintic
     call adapt_by_psi
   endif
   if (iadapt .eq. 4) call adapt_by_error
+  call nvtx_pop()
 #endif
 
   if(irestart.eq.0  .or. iadapt.gt.0) then
@@ -363,11 +414,15 @@ Program Reducedquintic
 
   ! mark the fields necessary for solution transfer
   if (ispradapt .eq. 1) then
+     call nvtx_push('mark solution transfer fields')
      call marker
+     call nvtx_pop()
   endif
   
   if(myrank.eq.0 .and. iprint.ge.1) print *, ' Initializing timestep'
+  call nvtx_push('initialize timestep')
   call initialize_timestep
+  call nvtx_pop()
 
 #ifdef USEPARTICLES
   if (kinetic.eq.1) then
@@ -379,7 +434,9 @@ Program Reducedquintic
 
   ! output initial conditions
   if(myrank.eq.0 .and. itimer.eq.1) call second_new(phase_wall_start)
+  call nvtx_push('initial output')
   call output
+  call nvtx_pop()
   if(myrank.eq.0 .and. itimer.eq.1) then
      call second_new(phase_wall_end)
      print *, '  INITIAL PHASE WALL initial output ', phase_wall_end-phase_wall_start
@@ -772,6 +829,7 @@ end subroutine find_lcfs
 subroutine derived_quantities(ilin)
   use basic
   use m3dc1_omp, only: scalar_force_serial_override
+  use nvtx_ranges
   use arrays
   use newvar_mod
   use diagnostics
@@ -858,6 +916,7 @@ endif
 
   ! Define auxiliary fields
   ! ~~~~~~~~~~~~~~~~~~~~~~~
+  call nvtx_push('derived auxiliary field solves')
   if(myrank.eq.0 .and. itimer.eq.1) call second(tstart)
 
   if(itemp.eq.0 .and. (numvar.eq.3 .or. ipres.gt.0) .and. imp_temp.eq.0) then
@@ -921,12 +980,14 @@ endif
      call second(tend)
      t_aux = t_aux + tend - tstart
   endif
+  call nvtx_pop()
 
   ! calculate scalars
   ! ~~~~~~~~~~~~~~~~~
   if(icalc_scalars.eq.1 .and. ilin.eq.1) then
      if(myrank.eq.0 .and. iprint.ge.2) print *, "  scalars"
      if(myrank.eq.0 .and. itimer.eq.1) call second(tstart)
+     call nvtx_push('derived scalar diagnostics')
      call get_environment_variable('M3DC1_VALIDATE_SCALAR_OMP',scalar_validate_setting,status=scalar_validate_status)
      if(scalar_validate_status.eq.0 .and. trim(scalar_validate_setting).eq.'1') then
         scalar_force_serial_override = .true.
@@ -950,6 +1011,7 @@ endif
      else
         call calculate_scalars
      endif
+     call nvtx_pop()
      if(myrank.eq.0 .and. itimer.eq.1) then
         call second(tend)
         t_sources = t_sources + tend - tstart

@@ -32,6 +32,7 @@ contains
     use init_common
     use read_ascii
     use m3dc1_omp
+    use nvtx_ranges
 
     implicit none
 
@@ -50,6 +51,7 @@ contains
     real, allocatable :: xvals(:), yvals(:)
     integer :: nvals
 
+    call nvtx_push('VMEC setup and field creation')
     ! normalize pressure
     presf = presf*pi*40/b0_norm**2
     ! 1D spline for pressure
@@ -110,6 +112,7 @@ contains
 
     call set_matrix_index(br_mat, br_mat_index)
     call create_mat(br_mat, 2, 2, icomplex, 1)
+    call nvtx_pop()
 
     ! boundary condition on psi, g, and f
     !ipsifpbound = BOUNDARY_NONE
@@ -140,9 +143,11 @@ contains
     allocate(element_values(batch_size))
     compute_wall = 0.
     insert_wall = 0.
+    call nvtx_push('VMEC batched element assembly')
     do ibegin=1,numelms,batch_size
       iend = min(numelms,ibegin+batch_size-1)
       if(myrank.eq.0 .and. itimer.eq.1) wall_start = vmec_wall_time()
+      call nvtx_push('VMEC element computation')
 !$omp parallel do if(get_init_threads().gt.1) num_threads(get_init_threads()) &
 !$omp schedule(dynamic,1) default(shared) private(itri,islot)
       do itri=ibegin,iend
@@ -150,12 +155,14 @@ contains
         call vmec_compute_element(itri,get_init_threads().gt.1,element_values(islot))
       enddo
 !$omp end parallel do
+      call nvtx_pop()
       if(myrank.eq.0 .and. itimer.eq.1) then
         compute_wall = compute_wall + vmec_wall_time()-wall_start
         wall_start = vmec_wall_time()
       endif
 
       ! Apply boundary masks and insert blocks in the original element order.
+      call nvtx_push('VMEC element insertion')
       do itri=ibegin,iend
         islot = itri-ibegin+1
         temp = element_values(islot)%mat
@@ -192,10 +199,12 @@ contains
         call vector_insert_block(bf_f%vec,itri,1, &
              element_values(islot)%toroidal_field,VEC_ADD)
       enddo
+      call nvtx_pop()
       if(myrank.eq.0 .and. itimer.eq.1) &
            insert_wall = insert_wall + vmec_wall_time()-wall_start
     enddo
     deallocate(element_values)
+    call nvtx_pop()
     if(get_init_threads().gt.1) call blas_serial_end()
     if(myrank.eq.0 .and. itimer.eq.1) then
       print *, '  VMEC ELEMENT COMPUTE WALL ', compute_wall
@@ -203,6 +212,7 @@ contains
     endif
 
     if(myrank.eq.0 .and. iprint.ge.2) print *, "Solving fp & psi..."
+    call nvtx_push('VMEC shared sum boundary finalize')
     call sum_shared(fppsi_vec)
     if(iread_p.eq.21) then 
         call boundary_vmec(fppsi_vec,br_mat,pexternal_f)
@@ -210,12 +220,16 @@ contains
         call boundary_vmec(fppsi_vec,br_mat,p_f)
     end if
     call finalize(br_mat)
+    call nvtx_pop()
+    call nvtx_push('VMEC coupled field solve')
     call newsolve(br_mat,fppsi_vec,ier)
+    call nvtx_pop()
     if(myrank.eq.0 .and. iprint.ge.2) print *, "Solving psi: ier = ", ier
 
     bfp_field(0) = bfp_f 
     psi_field(0) = psi_f
 
+    call nvtx_push('VMEC field mass solves')
     if(iread_ne.eq.21) then
       if(myrank.eq.0 .and. iprint.ge.2) print *, "Solving den..."
       call newvar_solve(den_f%vec,mass_mat_lhs)
@@ -248,10 +262,12 @@ contains
     if(myrank.eq.0 .and. iprint.ge.2) print *, "Solving bz & bf..."
     call newvar_solve(bz_f%vec,mass_mat_lhs)
     call newvar_solve(bf_f%vec,bf_mat_lhs)
+    call nvtx_pop()
 
     bz_field(0) = bz_f
     bf_field(0) = bf_f
 
+    call nvtx_push('VMEC field cleanup')
     call destroy_field(p_f)
     call destroy_field(bf_f)
     call destroy_field(bz_f)
@@ -269,6 +285,7 @@ contains
     end if
     call destroy_vector(fppsi_vec)
     call destroy_mat(br_mat)
+    call nvtx_pop()
 
     call init_perturbations
 

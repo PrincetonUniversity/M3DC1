@@ -134,6 +134,7 @@ end subroutine init_random
 subroutine init_perturbations
   use basic
   use m3dc1_omp
+  use nvtx_ranges
   use arrays
   use field
   use m3dc1_nint
@@ -170,6 +171,7 @@ subroutine init_perturbations
 
   ! init_random changes the Fortran random generator when eps is nonzero.
   ! Preserve its element order in that case.
+  call nvtx_push('GS perturbation element computation')
   call blas_serial_begin()
 !$omp parallel do if(eps.eq.0.) num_threads(get_init_threads()) schedule(static) default(shared) &
 !$omp private(itri,izone,imr,dofs)
@@ -227,11 +229,14 @@ subroutine init_perturbations
   end do
 !$omp end parallel do
   call blas_serial_end()
+  call nvtx_pop()
+  call nvtx_push('GS perturbation vector insertion')
   do itri=1,numelms
      if(.not.element_active(itri)) cycle
      call vector_insert_block(psi_vec%vec,itri,1,element_dofs(:,1,itri),VEC_ADD)
      call vector_insert_block(phi_vec%vec,itri,1,element_dofs(:,2,itri),VEC_ADD)
   enddo
+  call nvtx_pop()
   deallocate(element_dofs,element_active)
 
   ! do solves
@@ -722,6 +727,7 @@ subroutine nre_eq
   use mpi
   use basic
   use m3dc1_omp
+  use nvtx_ranges
   use arrays
   use diagnostics
   use math
@@ -758,6 +764,7 @@ subroutine nre_eq
      call define_element_quadrature(1,int_pts_main,int_pts_tor)
      call define_fields(1,0,1,0)
   endif
+  call nvtx_push('initial RE equilibrium element computation')
   call blas_serial_begin()
 !$omp parallel do num_threads(get_init_threads()) schedule(static) default(shared) &
 !$omp private(itri,dofs)
@@ -785,6 +792,8 @@ subroutine nre_eq
   end do
 !$omp end parallel do
   call blas_serial_end()
+  call nvtx_pop()
+  call nvtx_push('initial RE equilibrium vector insertion')
   do itri=1,numelms
      call vector_insert_block(nre_vec%vec,itri,1,element_dofs(:,itri),VEC_ADD)
      if(element_axis_found(itri)) then
@@ -792,6 +801,7 @@ subroutine nre_eq
         bzsign_temp=sign(1.0,element_axis_value(itri))
      endif
   enddo
+  call nvtx_pop()
   deallocate(element_dofs,element_axis_value,element_axis_found)
   call mpi_allreduce(bzsign_temp, bzsign, 1, MPI_DOUBLE_PRECISION, MPI_SUM, MPI_COMM_WORLD, ierr)
   bzsign=sign(1.0, bzsign)
@@ -806,6 +816,7 @@ end subroutine nre_eq
 subroutine nre_per
   use basic
   use m3dc1_omp
+  use nvtx_ranges
   use arrays
   use pellet
   use diagnostics
@@ -836,6 +847,7 @@ subroutine nre_per
      call define_element_quadrature(1,int_pts_main,int_pts_tor)
      call define_fields(1,0,1,0)
   endif
+  call nvtx_push('initial RE perturbation element computation')
   call blas_serial_begin()
 !$omp parallel do num_threads(get_init_threads()) schedule(static) default(shared) &
 !$omp private(itri,dofs)
@@ -854,9 +866,12 @@ subroutine nre_per
   end do
 !$omp end parallel do
   call blas_serial_end()
+  call nvtx_pop()
+  call nvtx_push('initial RE perturbation vector insertion')
   do itri=1,numelms
      call vector_insert_block(nre_vec%vec,itri,1,element_dofs(:,itri),VEC_ADD)
   enddo
+  call nvtx_pop()
   deallocate(element_dofs)
 
   call newvar_solve(nre_vec%vec,mass_mat_lhs)

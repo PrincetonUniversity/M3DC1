@@ -323,6 +323,7 @@ subroutine calculate_temperatures(ilin, te, ti, pe, p, ne, nion, ieqsub)
   use math
   use basic
   use m3dc1_omp
+  use nvtx_ranges
   use m3dc1_nint
   use newvar_mod
   use diagnostics
@@ -364,6 +365,7 @@ endif
      call define_element_quadrature(1,int_pts_aux,5)
      call define_fields(1,0,1,0)
   endif
+  call nvtx_push('initial temperature element computation')
   call blas_serial_begin()
 !$omp parallel do num_threads(get_init_threads()) schedule(static) default(shared) &
 !$omp private(itri,i,dofs_te,dofs_ti)
@@ -457,10 +459,13 @@ endif
   end do
 !$omp end parallel do
   call blas_serial_end()
+  call nvtx_pop()
+  call nvtx_push('initial temperature vector insertion')
   do itri=1,numelms
      call vector_insert_block(te_f%vec,itri,1,element_dofs(:,1,itri),VEC_ADD)
      call vector_insert_block(ti_f%vec,itri,1,element_dofs(:,2,itri),VEC_ADD)
   enddo
+  call nvtx_pop()
   deallocate(element_dofs)
 
   call newvar_solve(te_f%vec, mass_mat_lhs)
@@ -682,6 +687,7 @@ subroutine calculate_auxiliary_fields(ilin)
   use math
   use basic
   use m3dc1_omp
+  use nvtx_ranges
   use m3dc1_nint
   use newvar_mod
   use diagnostics
@@ -856,8 +862,10 @@ subroutine calculate_auxiliary_fields(ilin)
 
 
   ! EM Torque density
+  call nvtx_push('initial output diagnostic element loop')
   do ibegin=1,numelms,batch_elements
      iend = min(numelms,ibegin+batch_elements-1)
+     call nvtx_push('initial output diagnostic element computation')
      call blas_serial_begin()
 !$omp parallel do if(parallel_output) num_threads(get_init_threads()) schedule(static) default(shared) &
 !$omp private(itri,i,izone,mr,dofs)
@@ -1435,7 +1443,9 @@ subroutine calculate_auxiliary_fields(ilin)
      end do
 !$omp end parallel do
      call blas_serial_end()
+     call nvtx_pop()
      if(parallel_output) then
+        call nvtx_push('initial output diagnostic vector insertion')
         do itri=ibegin,iend
            do islot=1,diagnostic_field_count
               if(associated(output_vectors(islot)%vec)) then
@@ -1444,8 +1454,10 @@ subroutine calculate_auxiliary_fields(ilin)
               end if
            end do
         end do
+        call nvtx_pop()
      end if
   end do
+  call nvtx_pop()
   if(allocated(element_values)) deallocate(element_values)
 
   if(myrank.eq.0 .and. iprint.ge.1) print *, ' before bdotgradp solve'

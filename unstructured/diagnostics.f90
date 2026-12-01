@@ -801,6 +801,7 @@ subroutine calculate_scalars()
   use m3dc1_omp
 #ifdef _OPENMP
 #endif
+  use nvtx_ranges
   use mesh_mod
   use arrays
   use m3dc1_nint
@@ -924,6 +925,7 @@ subroutine calculate_scalars()
      call define_element_quadrature(1,int_pts_diag,int_pts_tor)
      call define_fields(1,0,0,0)
   endif
+  call nvtx_push('scalar element integration')
   call blas_serial_begin()
 !$omp parallel do if(parallel_scalars) num_threads(get_init_threads()) schedule(static) default(shared) &
 !$omp private(itri,mr,co,sn,is_edge,n,iedge,idim,izone,izonedim,izone_ind,i,j,ip,t0) &
@@ -943,10 +945,12 @@ subroutine calculate_scalars()
      call m3dc1_ent_getgeomclass(2, itri-1,izonedim,izone_ind)
      izone = zone_type(izone_ind)
 
+     call nvtx_push('scalar element field setup')
      call define_element_quadrature(itri, int_pts_diag, int_pts_tor)
      call define_fields(itri, def_fields, 0, 0, skip_hyper_update=parallel_scalars)
      call calculate_rho(itri)
      if(gyro.eq.1) call gyro_common
+     call nvtx_pop()
 
 #ifdef USE3D
      if(ifull_torus.eq.1) then
@@ -1183,6 +1187,7 @@ subroutine calculate_scalars()
      end if
 
      if(.not.parallel_scalars) then
+     call nvtx_push('scalar boundary diagnostics')
      ! add surface terms
      call boundary_edge(itri, is_edge, n, idim, BOUND_FIRSTWALL)
 
@@ -1239,14 +1244,17 @@ subroutine calculate_scalars()
              xray_theta*pi/180., xray_sigma*pi/180., temp79a)
         xray_signal = xray_signal + int2(temp79a, temp79b)
      end do
+     call nvtx_pop()
      endif
   end do
 !$omp end parallel do
   if(parallel_scalars) then
+     call nvtx_push('scalar ordered boundary pass')
      do itri=1,numelms
      call m3dc1_ent_getgeomclass(2, itri-1, izonedim, izone_ind)
      izone = zone_type(izone_ind)
      if(izone.ne.ZONE_PLASMA) cycle
+     call nvtx_push('scalar boundary diagnostics')
      ! add surface terms
      call boundary_edge(itri, is_edge, n, idim, BOUND_FIRSTWALL)
 
@@ -1303,11 +1311,16 @@ subroutine calculate_scalars()
              xray_theta*pi/180., xray_sigma*pi/180., temp79a)
         xray_signal = xray_signal + int2(temp79a, temp79b)
      end do
+     call nvtx_pop()
      enddo
+     call nvtx_pop()
   endif
   call blas_serial_end()
+  call nvtx_pop()
 
+  call nvtx_push('scalar distribution')
   call distribute_scalars
+  call nvtx_pop()
 
   if(ipellet_abl.gt.0) call calculate_ablation
 
@@ -1334,10 +1347,14 @@ subroutine calculate_scalars()
 
 #ifdef USE3D
   if(ike_harmonics .gt. 0) then
+     call nvtx_push('kinetic energy harmonics')
      call calculate_ke()
+     call nvtx_pop()
   endif
   if(ibh_harmonics .gt. 0) then
+     call nvtx_push('magnetic field harmonics')
      call calculate_bh()
+     call nvtx_pop()
   endif
 #endif
 
@@ -2552,6 +2569,7 @@ subroutine calculate_ke()
   use m3dc1_omp
 #ifdef _OPENMP
 #endif
+  use nvtx_ranges
   use mesh_mod
   use arrays
   use m3dc1_nint
@@ -2629,6 +2647,7 @@ subroutine calculate_ke()
   if(numvar.ge.2) def_fields = def_fields + FIELD_V
   if(numvar.ge.3) def_fields = def_fields + FIELD_CHI
   ! calculate R, phi, Z components of velocity
+  call nvtx_push('kinetic harmonic component assembly')
   numelms = local_elements()
 
   if(numelms.gt.0) then
@@ -2644,6 +2663,7 @@ subroutine calculate_ke()
   call blas_serial_begin()
   do ibegin=1,numelms,component_batch_size
      iend = min(numelms,ibegin+component_batch_size-1)
+     call nvtx_push('kinetic harmonic component compute')
 !$omp parallel do if(get_init_threads().gt.1) num_threads(get_init_threads()) schedule(static) default(shared) &
 !$omp private(itri,islot)
      do itri=ibegin,iend
@@ -2657,6 +2677,7 @@ subroutine calculate_ke()
         component_dofs(:,3,islot) = intx3(mu79(:,:,OP_1),vzt79(:,OP_1),r_79)
      enddo
 !$omp end parallel do
+     call nvtx_pop()
      if(component_validate_status.eq.0 .and. trim(component_validate_setting).eq.'1') then
         do itri=ibegin,iend
            islot = itri-ibegin+1
@@ -2675,12 +2696,14 @@ subroutine calculate_ke()
            component_scale_local = max(component_scale_local,maxval(abs(dofs)))
         enddo
      endif
+     call nvtx_push('kinetic harmonic component insertion')
      do itri=ibegin,iend
         islot = itri-ibegin+1
         call vector_insert_block(vx_field%vec,itri,1,component_dofs(:,1,islot),VEC_ADD)
         call vector_insert_block(vy_field%vec,itri,1,component_dofs(:,2,islot),VEC_ADD)
         call vector_insert_block(vp_field%vec,itri,1,component_dofs(:,3,islot),VEC_ADD)
      enddo
+     call nvtx_pop()
   enddo
   call blas_serial_end()
   if(component_validate_status.eq.0 .and. trim(component_validate_setting).eq.'1') then
@@ -2690,9 +2713,12 @@ subroutine calculate_ke()
   endif
   deallocate(component_dofs)
 
+  call nvtx_pop()
+  call nvtx_push('kinetic harmonic component mass solves')
   call newvar_solve(vx_field%vec,mass_mat_lhs)
   call newvar_solve(vy_field%vec,mass_mat_lhs)
   call newvar_solve(vp_field%vec,mass_mat_lhs)
+  call nvtx_pop()
 #endif
 
 
@@ -2703,6 +2729,7 @@ subroutine calculate_ke()
 
   k = local_plane()
 
+  call nvtx_push('kinetic harmonic node transforms')
   !eq 12: build all cos/sin transforms in a single pass over the nodes,
   !       reading the source fields only once per node
   do icounter_t=1,numnodes
@@ -2755,7 +2782,9 @@ subroutine calculate_ke()
      enddo
   enddo
 
+  call nvtx_pop()
 
+  call nvtx_push('kinetic harmonic plane sum and finalize')
   ! finalize all transform fields and sum them over the planes
   do N=0,NMAX
      ! A reduced sector only contains physical modes divisible by nperiods.
@@ -2774,7 +2803,9 @@ subroutine calculate_ke()
      call m3dc1_field_sum_plane(chi_ts(N)%vec%id)
   enddo
 
+  call nvtx_pop()
 
+  call nvtx_push('kinetic harmonic element integration')
   !eq 4b: Calculate energy for each Fourier Harmonic N
   !       in a single sweep over the mesh
 
@@ -2854,10 +2885,13 @@ subroutine calculate_ke()
 !$omp end parallel do
   call blas_serial_end()
 
+  call nvtx_pop()
 
+  call nvtx_push('kinetic harmonic global reduction')
   ! single batched allreduce over all harmonics
   call mpi_allreduce(ke_arr, ketot_arr, NMAX+1, MPI_DOUBLE_PRECISION, &
        MPI_SUM, mpi_comm_world, ier)
+  call nvtx_pop()
 
   do N=0,NMAX
      ! A reduced sector only contains physical modes divisible by nperiods.
@@ -2931,6 +2965,7 @@ subroutine calculate_bh()
   use m3dc1_omp
 #ifdef _OPENMP
 #endif
+  use nvtx_ranges
   use mesh_mod
   use arrays
   use m3dc1_nint
@@ -3004,6 +3039,7 @@ subroutine calculate_bh()
   def_fields = FIELD_PSI 
   if(numvar.ge.2) def_fields = def_fields + FIELD_I 
   ! calculate R, phi, Z components of magnetic field 
+  call nvtx_push('magnetic harmonic component assembly')
   numelms = local_elements()
 
   if(numelms.gt.0) then
@@ -3019,6 +3055,7 @@ subroutine calculate_bh()
   call blas_serial_begin()
   do ibegin=1,numelms,component_batch_size
      iend = min(numelms,ibegin+component_batch_size-1)
+     call nvtx_push('magnetic harmonic component compute')
 !$omp parallel do if(get_init_threads().gt.1) num_threads(get_init_threads()) schedule(static) default(shared) &
 !$omp private(itri,islot)
      do itri=ibegin,iend
@@ -3032,6 +3069,7 @@ subroutine calculate_bh()
         component_dofs(:,3,islot) = intx3(mu79(:,:,OP_1),bzt79(:,OP_1),ri_79)
      enddo
 !$omp end parallel do
+     call nvtx_pop()
      if(component_validate_status.eq.0 .and. trim(component_validate_setting).eq.'1') then
         do itri=ibegin,iend
            islot = itri-ibegin+1
@@ -3050,12 +3088,14 @@ subroutine calculate_bh()
            component_scale_local = max(component_scale_local,maxval(abs(dofs)))
         enddo
      endif
+     call nvtx_push('magnetic harmonic component insertion')
      do itri=ibegin,iend
         islot = itri-ibegin+1
         call vector_insert_block(bx_field%vec,itri,1,component_dofs(:,1,islot),VEC_ADD)
         call vector_insert_block(by_field%vec,itri,1,component_dofs(:,2,islot),VEC_ADD)
         call vector_insert_block(bp_field%vec,itri,1,component_dofs(:,3,islot),VEC_ADD)
      enddo
+     call nvtx_pop()
   enddo
   call blas_serial_end()
   if(component_validate_status.eq.0 .and. trim(component_validate_setting).eq.'1') then
@@ -3065,9 +3105,12 @@ subroutine calculate_bh()
   endif
   deallocate(component_dofs)
 
+  call nvtx_pop()
+  call nvtx_push('magnetic harmonic component mass solves')
   call newvar_solve(bx_field%vec,mass_mat_lhs)
   call newvar_solve(by_field%vec,mass_mat_lhs)
   call newvar_solve(bp_field%vec,mass_mat_lhs)
+  call nvtx_pop()
 #endif
  
   if(myrank.eq.0 .and. iprint.eq.1) then
@@ -3078,6 +3121,7 @@ subroutine calculate_bh()
 
   k = local_plane()
 
+  call nvtx_push('magnetic harmonic node transforms')
   !eq 12: build all cos/sin transforms in a single pass over the nodes,
   !       reading the source fields only once per node
   do icounter_t=1,numnodes
@@ -3138,7 +3182,9 @@ subroutine calculate_bh()
      enddo
   enddo
 
+  call nvtx_pop()
 
+  call nvtx_push('magnetic harmonic plane sum and finalize')
   ! finalize all transform fields and sum them over the planes
   do N=0,BNMAX
      ! A reduced sector only contains physical modes divisible by nperiods.
@@ -3157,7 +3203,9 @@ subroutine calculate_bh()
      call m3dc1_field_sum_plane(fp_ts(N)%vec%id)
   enddo
 
+  call nvtx_pop()
 
+  call nvtx_push('magnetic harmonic element integration')
   !eq 4b: Calculate energy for each Fourier Harmonic N
   !       in a single sweep over the mesh
 
@@ -3232,10 +3280,13 @@ subroutine calculate_bh()
 !$omp end parallel do
   call blas_serial_end()
 
+  call nvtx_pop()
 
+  call nvtx_push('magnetic harmonic global reduction')
   ! single batched allreduce over all harmonics
   call mpi_allreduce(bh_arr, bhtot_arr, BNMAX+1, MPI_DOUBLE_PRECISION, &
                      MPI_SUM, mpi_comm_world, ier)
+  call nvtx_pop()
 
   do N=0,BNMAX
      ! A reduced sector only contains physical modes divisible by nperiods.

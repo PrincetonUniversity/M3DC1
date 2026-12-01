@@ -10,6 +10,7 @@ contains
   subroutine calc_wall_dist
     use basic
     use m3dc1_omp
+    use nvtx_ranges
     use arrays
     use sparse
     use mesh_mod
@@ -47,6 +48,7 @@ endif
        call define_fields(1,0,1,0)
     endif
 
+    call nvtx_push('wall distance element computation')
     call blas_serial_begin()
 !$omp parallel do num_threads(get_wall_threads()) schedule(static) default(shared) &
 !$omp private(itri,mat_dofs)
@@ -60,17 +62,24 @@ endif
     end do
 !$omp end parallel do
     call blas_serial_end(get_wall_threads())
+    call nvtx_pop()
 
+    call nvtx_push('wall distance matrix insertion')
     do itri=1,numelms
        call apply_boundary_mask(itri, ibound, element_mats(:,:,itri), tags=BOUND_FIRSTWALL)
        call insert_block(wall_matrix, itri, 1, 1, element_mats(:,:,itri), MAT_ADD)
     enddo
+    call nvtx_pop()
     deallocate(element_mats)
 
+    call nvtx_push('wall distance boundary and finalize')
     call boundary_wall_dist(wall_dist%vec, wall_matrix)
     call finalize(wall_matrix)
+    call nvtx_pop()
     
+    call nvtx_push('wall distance solve')
     call newsolve(wall_matrix,wall_dist%vec,ier)
+    call nvtx_pop()
 
     call destroy_mat(wall_matrix)
 

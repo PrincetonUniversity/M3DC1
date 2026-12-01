@@ -20,6 +20,7 @@ subroutine eqdsk_init()
   use mesh_mod
   use m3dc1_nint
   use m3dc1_omp
+  use nvtx_ranges
 
   implicit none
 
@@ -33,6 +34,7 @@ subroutine eqdsk_init()
 
   real, allocatable :: flux(:), nflux(:)
 
+  call nvtx_push('eqdsk initialization')
   if(myrank.eq.0 .and. iprint.gt.0) print *, "before load_eqdsk", iread_eqdsk
   call load_eqdsk(ierr)
   if(ierr.ne.0) call safestop(1)
@@ -125,6 +127,7 @@ subroutine eqdsk_init()
           call define_fields(1,0,1,0)
        endif
 
+       call nvtx_push('eqdsk element computation')
        call blas_serial_begin()
 !$omp parallel do num_threads(get_init_threads()) schedule(static) private(itri,dofs)
        do itri=1,numelms
@@ -159,15 +162,19 @@ subroutine eqdsk_init()
        end do
 !$omp end parallel do
        call blas_serial_end()
+       call nvtx_pop()
 
+       call nvtx_push('eqdsk vector insertion')
        do itri=1,numelms
           call vector_insert_block(psi_vec%vec,itri,1,element_dofs(:,1,itri),VEC_ADD)
           call vector_insert_block(bz_vec%vec,itri,1,element_dofs(:,2,itri),VEC_ADD)
           call vector_insert_block(p_vec%vec,itri,1,element_dofs(:,3,itri),VEC_ADD)
           call vector_insert_block(den_vec%vec,itri,1,element_dofs(:,4,itri),VEC_ADD)
        enddo
+       call nvtx_pop()
 
        ! do solves
+       call nvtx_push('eqdsk mass solves')
        call newvar_solve(psi_vec%vec,mass_mat_lhs)
        psi_field(k) = psi_vec
        
@@ -181,6 +188,7 @@ subroutine eqdsk_init()
        
        call newvar_solve(den_vec%vec,mass_mat_lhs)
        den_field(k) = den_vec
+       call nvtx_pop()
     end do
 
     deallocate(element_dofs)
@@ -248,12 +256,15 @@ subroutine eqdsk_init()
      psimin = simag
 
      call gradshafranov_solve
+     call nvtx_push('eqdsk GS perturbation setup')
      call gradshafranov_per
+     call nvtx_pop()
   else
      psibound = sibry
      psimin = simag
   endif
 
+  call nvtx_push('eqdsk post GS cleanup')
   call unload_eqdsk
 
   ! flip psi sign convention
@@ -270,7 +281,9 @@ subroutine eqdsk_init()
   if(iprint.ge.1 .and. myrank.eq.0) &
        write(*,2012) sibry,simag,psimin,psilim,psibound
 2012 format(" sibry, simag, psimin, psilim,psibound =",1p5e12.4)
+  call nvtx_pop()
 
+  call nvtx_pop()
  end subroutine eqdsk_init
 
 subroutine eqdsk_equ()

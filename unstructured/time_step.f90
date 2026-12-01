@@ -88,6 +88,7 @@ subroutine onestep
   use transport_coefficients
   use particles
   use boundary_conditions
+  use nvtx_ranges
 
   implicit none
 
@@ -131,7 +132,9 @@ subroutine onestep
        ! in linear case, eliminate second-order terms from matrix
        ivel_def = 1
        if(istatic.eq.1 .and. isplitstep.eq.1) ivel_def = 0
+       call nvtx_push('timestep matrix definition')
        call ludefall(ivel_def, idens, ipres, ipressplit, 1-iestatic)
+       call nvtx_pop()
        if(myrank.eq.0 .and. itimer.eq.1) then
           call second(tend)
           t_ludefall = t_ludefall + tend - tstart
@@ -152,16 +155,20 @@ subroutine onestep
 
     ! copy field data to time-advance vectors
     if(myrank.eq.0 .and. iprint.ge.1) print *,"Importing time advance vectors.."
+    call nvtx_push('timestep vector import')
     call import_time_advance_vectors
+    call nvtx_pop()
 
     ! advance time
     if(myrank.eq.0 .and. iprint.ge.1) print *, "Advancing time..."
     if(myrank.eq.0 .and. itimer.eq.1) call second(tstart)
+    call nvtx_push('timestep advance')
     if(isplitstep.ge.1) then
        call step_split(calc_matrices)
     else
        call step_unsplit(calc_matrices)
     end if
+    call nvtx_pop()
     if(myrank.eq.0 .and. itimer.eq.1) then 
        call second(tend)
        if(iprint.ge.1) print *, "Time spent in *_step: ", tend-tstart
@@ -198,7 +205,9 @@ subroutine onestep
   if(myrank.eq.0 .and. iprint.ge.2) print *, "Exporting time advance vectors.."
 
 ! if(eqsubtract.eq.0) call subtract_axi    !DEBUG
+  call nvtx_push('timestep vector export')
   call export_time_advance_vectors
+  call nvtx_pop()
   !if (irunaway .eq. 2) then
   !   call smooth_runaway
   !endif
@@ -220,8 +229,10 @@ subroutine onestep
 #endif
 
   ! Calculate all quantities derived from basic fields
+  call nvtx_push('timestep derived quantities')
   call find_lcfs()
   call derived_quantities(1)
+  call nvtx_pop()
 
   if(ipellet_abl.gt.0) call pellet_shrink
 

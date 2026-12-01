@@ -163,6 +163,7 @@ contains
    use m3dc1_nint
    use newvar_mod
    use m3dc1_omp
+   use nvtx_ranges
 
 	   implicit none
 
@@ -184,6 +185,7 @@ contains
 
    ierr = 0
    if(nc.le.0) return
+   call nvtx_push('field from coils')
 
    call create_field(psi_vec)
    psi_vec = 0.
@@ -193,6 +195,7 @@ contains
    element_error = 0
 
 
+   call nvtx_push('coil element computation')
    call blas_serial_begin()
 !$omp parallel num_threads(get_init_threads()) default(shared) private(itri,k,dofs,g,local_ierr)
 #ifdef _OPENMP
@@ -226,7 +229,9 @@ contains
    deallocate(g)
 !$omp end parallel
    call blas_serial_end()
+   call nvtx_pop()
 
+    call nvtx_push('coil vector insertion')
     do itri=1,numelms
        if(element_error(itri).ne.0) then
           ierr = element_error(itri)
@@ -235,17 +240,24 @@ contains
        call vector_insert_block(psi_vec%vec, itri, 1, element_dofs(:,itri), MAT_ADD)
     enddo
     deallocate(element_dofs,element_error)
+    call nvtx_pop()
 
     if(ierr.ne.0) then
        call destroy_field(psi_vec)
+       call nvtx_pop()
        return
     endif
 
+    call nvtx_push('coil shared sum')
     call sum_shared(psi_vec%vec)
+    call nvtx_pop()
+    call nvtx_push('coil mass solve')
     call newsolve(mass_mat_lhs%mat,psi_vec%vec,ierr)
+    call nvtx_pop()
     call add(f, psi_vec)
 
     call destroy_field(psi_vec)
+    call nvtx_pop()
  end subroutine field_from_coils
 
 !============================================================

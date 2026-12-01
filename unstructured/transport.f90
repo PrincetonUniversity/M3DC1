@@ -1581,6 +1581,7 @@ subroutine define_transport_coefficients()
 
   use basic
   use m3dc1_omp
+  use nvtx_ranges
   use arrays
   use m3dc1_nint
   use newvar_mod
@@ -1745,12 +1746,14 @@ subroutine define_transport_coefficients()
        print *, 'RESISTIVITY_OMP_POLICY', iresfunc, parallel_resistivity, get_init_threads()
   if(myrank.eq.0 .and. policy_status.eq.0 .and. trim(policy_setting).eq.'1') &
        print *, 'TRANSPORT_SOURCE_OMP_POLICY', parallel_sources, get_init_threads()
+  call nvtx_push('transport element assembly')
   if(parallel_transport) then
      allocate(element_dofs(dofs_per_element,7,numelms))
      if(numelms.gt.0) then
         call define_element_quadrature(1,int_pts_aux,5)
         call define_fields(1,0,1,linear)
      endif
+     call nvtx_push('transport element computation')
      call blas_serial_begin()
 !$omp parallel do num_threads(get_init_threads()) schedule(static) default(shared) &
 !$omp private(itri,izone_index,izone)
@@ -1769,6 +1772,7 @@ subroutine define_transport_coefficients()
      enddo
 !$omp end parallel do
      call blas_serial_end()
+     call nvtx_pop()
      call get_environment_variable('M3DC1_VALIDATE_RESISTIVITY_OMP',validate_setting,status=validate_status)
      if(validate_status.eq.0 .and. trim(validate_setting).eq.'1') then
         resistivity_diff_local = 0.
@@ -1810,6 +1814,7 @@ subroutine define_transport_coefficients()
         if(myrank.eq.0) print *, 'TRANSPORT_ELEMENT_OMP_COMPARE', iresfunc, resistivity_diff_max, resistivity_scale_max
      endif
 
+     call nvtx_push('transport vector insertion')
      do itri=1,numelms
         dofs = element_dofs(:,1,itri)
         if(.not.solve_resistivity) solve_resistivity = any(dofs.ne.0.)
@@ -1842,6 +1847,7 @@ subroutine define_transport_coefficients()
            if(solve_q) call vector_insert_block(Q_field%vec,itri,1,dofs,VEC_ADD)
         endif
      enddo
+     call nvtx_pop()
      deallocate(element_dofs)
   else
   if(parallel_resistivity) then
@@ -1850,6 +1856,7 @@ subroutine define_transport_coefficients()
         call define_element_quadrature(1,int_pts_aux,5)
         call define_fields(1,0,1,linear)
      endif
+     call nvtx_push('resistivity element computation')
      call blas_serial_begin()
 !$omp parallel do num_threads(get_init_threads()) schedule(static) default(shared) &
 !$omp private(itri,izone_index,izone)
@@ -1866,6 +1873,7 @@ subroutine define_transport_coefficients()
      enddo
 !$omp end parallel do
      call blas_serial_end()
+     call nvtx_pop()
      call get_environment_variable('M3DC1_VALIDATE_RESISTIVITY_OMP',validate_setting,status=validate_status)
      if(validate_status.eq.0 .and. trim(validate_setting).eq.'1') then
         resistivity_diff_local = 0.
@@ -1904,10 +1912,13 @@ subroutine define_transport_coefficients()
         endif
      endif
   endif
+  call nvtx_push('transport serial element loop')
   do itri=1,numelms
 
+     call nvtx_push('transport serial field setup')
      call define_element_quadrature(itri, int_pts_aux, 5)
      call define_fields(itri, def_fields, 1, linear)
+     call nvtx_pop()
 
      call get_zone_index(itri, izone_index)
      izone = zone_type(izone_index)
@@ -1963,11 +1974,13 @@ subroutine define_transport_coefficients()
 !!$OMP END CRITICAL
 
      if(momentum_source) then 
+        call nvtx_push('transport momentum source computation')
         if(parallel_sources) then
            dofs = element_dofs(:,2,itri)
         else
            dofs = force_func(izone)
         endif
+        call nvtx_pop()
         if(.not.solve_f) solve_f = any(dofs.ne.0.)
 !!$OMP CRITICAL
         if(solve_f) &
@@ -1991,11 +2004,13 @@ subroutine define_transport_coefficients()
      end if
 
      if(heat_source) then
+        call nvtx_push('transport heat source computation')
         if(parallel_sources) then
            dofs = element_dofs(:,3,itri)
         else
            dofs = q_func(izone)
         endif
+        call nvtx_pop()
         if(.not.solve_q) solve_q = any(dofs.ne.0.)
 !!$OMP CRITICAL
         if(solve_q) &
@@ -2143,8 +2158,10 @@ subroutine define_transport_coefficients()
    endif
 
   end do
+  call nvtx_pop()
   if(parallel_resistivity) deallocate(element_dofs)
   endif
+  call nvtx_pop()
 
 
   ! Solve all the variables that have been defined
@@ -2217,6 +2234,7 @@ subroutine define_transport_coefficients()
 
   if(myrank.eq.0 .and. iprint.ge.1) print *, ' solving...'
 
+  call nvtx_push('transport coefficient solves')
   if(solve_resistivity) then
      if(myrank.eq.0 .and. iprint.ge.1) print *, '  resistivity'
      call newvar_solve(resistivity_field%vec, mass_mat_lhs)
@@ -2355,6 +2373,7 @@ subroutine define_transport_coefficients()
    if(myrank.eq.0 .and. iprint.ge.1) print *, '  Jbs_invAspectRatio'
    call newvar_solve(Jbs_invAspectRatio_field%vec, mass_mat_lhs)
   endif
+  call nvtx_pop()
   ! the "compressible" viscosity is the same as the "incompressible"
   ! viscosity up to a constant
   visc_c_field = visc_field
