@@ -23,8 +23,8 @@ subroutine eqdsk_init()
 
   implicit none
 
-  integer :: l, ll, ierr, itri, k, numelms, init_threads, env_status
-  character(len=16) :: thread_setting
+  integer :: l, ll, ierr, itri, k, numelms, init_threads
+
   real :: dpsi, ffp2, pp2
   vectype, parameter ::  negone = -1
   vectype, dimension(dofs_per_element) :: dofs
@@ -110,15 +110,7 @@ subroutine eqdsk_init()
 
     numelms = local_elements()
     allocate(element_dofs(dofs_per_element,4,numelms))
-    init_threads = 1
-#ifdef _OPENMP
-    init_threads = omp_get_max_threads()
-#endif
-    call get_environment_variable('M3DC1_INIT_OMP_THREADS',thread_setting,status=env_status)
-    if(env_status.eq.0) then
-       read(thread_setting,*,iostat=env_status) init_threads
-       if(env_status.ne.0 .or. init_threads.lt.1) init_threads = 1
-    endif
+    init_threads = get_init_threads()
 
     do k=0,1
        psi_vec = 0.
@@ -133,7 +125,7 @@ subroutine eqdsk_init()
           call define_fields(1,0,1,0)
        endif
 
-       call nvpl_blas_set_num_threads(1)
+       call blas_serial_begin()
 !$omp parallel do num_threads(init_threads) schedule(static) private(itri,dofs)
        do itri=1,numelms
           call define_element_quadrature(itri,int_pts_main,int_pts_tor)
@@ -166,7 +158,7 @@ subroutine eqdsk_init()
           element_dofs(:,4,itri) = dofs
        end do
 !$omp end parallel do
-       call nvpl_blas_set_num_threads(init_threads)
+       call blas_serial_end(init_threads)
 
        do itri=1,numelms
           call vector_insert_block(psi_vec%vec,itri,1,element_dofs(:,1,itri),VEC_ADD)

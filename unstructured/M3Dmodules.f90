@@ -815,6 +815,7 @@ end module sparse
 
 !cjomp
 module m3dc1_omp
+  use m3dc1_thread_config
   implicit none
   logical :: scalar_force_serial_override = .false.
 #ifdef _OPENMP

@@ -173,8 +173,8 @@ contains
    integer, intent(in) :: ipole                ! type of field to add
    integer, intent(out) :: ierr
 
-   integer :: numelms, k, itri, local_ierr, coil_threads, env_status
-   character(len=16) :: thread_setting
+   integer :: numelms, k, itri, local_ierr, coil_threads
+
    type(field_type) :: psi_vec
    vectype, dimension(dofs_per_element) :: dofs
    real, allocatable :: g(:,:)
@@ -192,17 +192,9 @@ contains
    allocate(element_dofs(dofs_per_element,numelms), element_error(numelms))
    element_error = 0
 
-   coil_threads = 1
-#ifdef _OPENMP
-   coil_threads = omp_get_max_threads()
-#endif
-   call get_environment_variable('M3DC1_INIT_OMP_THREADS',thread_setting,status=env_status)
-   if(env_status.eq.0) then
-      read(thread_setting,*,iostat=env_status) coil_threads
-      if(env_status.ne.0 .or. coil_threads.lt.1) coil_threads = 1
-   endif
+   coil_threads = get_init_threads()
 
-   call nvpl_blas_set_num_threads(1)
+   call blas_serial_begin()
 !$omp parallel num_threads(coil_threads) default(shared) private(itri,k,dofs,g,local_ierr)
 #ifdef _OPENMP
 !$omp master
@@ -234,7 +226,7 @@ contains
 !$omp end do
    deallocate(g)
 !$omp end parallel
-   call nvpl_blas_set_num_threads(coil_threads)
+   call blas_serial_end(coil_threads)
 
     do itri=1,numelms
        if(element_error(itri).ne.0) then
@@ -261,8 +253,9 @@ contains
 subroutine gvect(r,z,npt,xi,zi,n,g,nmult,ierr)
   ! calculates derivatives wrt first argument
   use math
+  use m3dc1_thread_config, only: blas_serial_begin, blas_serial_end
 #ifdef _OPENMP
-  use omp_lib, only: omp_in_parallel, omp_get_max_threads
+  use omp_lib, only: omp_in_parallel
 #endif
 
   implicit none
@@ -303,7 +296,7 @@ subroutine gvect(r,z,npt,xi,zi,n,g,nmult,ierr)
 #ifdef _OPENMP
      if(omp_in_parallel()) parallel_coils = .false.
 #endif
-     call nvpl_blas_set_num_threads(1)
+     call blas_serial_begin()
 !$omp parallel do if(parallel_coils) default(shared) &
 !$omp private(i,rpxi,rxi,zmzi,rksq,rk,sqrxi,x,ce,ck,term1,term2)
      do i=1,n
@@ -339,11 +332,7 @@ subroutine gvect(r,z,npt,xi,zi,n,g,nmult,ierr)
              (term2)+rksq/(2.*r*x)*(2.*ce/x-ck)*term2)
      end do
 !$omp end parallel do
-#ifdef _OPENMP
-     call nvpl_blas_set_num_threads(omp_get_max_threads())
-#else
-     call nvpl_blas_set_num_threads(1)
-#endif
+     call blas_serial_end()
      return
   endif
      

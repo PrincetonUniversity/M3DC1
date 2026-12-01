@@ -78,11 +78,11 @@ Program Reducedquintic
      call safestop(1)
   endif
 
+  call initialize_thread_config()
 #ifdef _OPENMP
   ! Keep the rest of initialization serial when only the element loops
   ! are being studied with multiple OpenMP workers.
-  call get_environment_variable('M3DC1_INIT_OMP_THREADS',arg,status=ier)
-  if(ier.eq.0) call OMP_SET_NUM_THREADS(1)
+  if(init_threads_overridden()) call OMP_SET_NUM_THREADS(1)
 #endif
 
 #ifdef _OPENACC

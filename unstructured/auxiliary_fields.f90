@@ -337,8 +337,8 @@ subroutine calculate_temperatures(ilin, te, ti, pe, p, ne, nion, ieqsub)
   integer, intent(in) :: ilin    ! 0 = calculate only equilibrium part
   integer, intent(in) :: ieqsub  ! 1 = supplied fields are only perturbed parts
 
-  integer :: numelms, itri, i, init_threads, env_status
-  character(len=16) :: thread_setting
+  integer :: numelms, itri, i, init_threads
+
 
   type(field_type) :: te_f, ti_f
 
@@ -359,20 +359,12 @@ endif
 
   numelms = local_elements()
   allocate(element_dofs(dofs_per_element,2,numelms))
-  init_threads = 1
-#ifdef _OPENMP
-  init_threads = omp_get_max_threads()
-#endif
-  call get_environment_variable('M3DC1_INIT_OMP_THREADS',thread_setting,status=env_status)
-  if(env_status.eq.0) then
-     read(thread_setting,*,iostat=env_status) init_threads
-     if(env_status.ne.0 .or. init_threads.lt.1) init_threads = 1
-  endif
+  init_threads = get_init_threads()
   if(numelms.gt.0) then
      call define_element_quadrature(1,int_pts_aux,5)
      call define_fields(1,0,1,0)
   endif
-  call nvpl_blas_set_num_threads(1)
+  call blas_serial_begin()
 !$omp parallel do num_threads(init_threads) schedule(static) default(shared) &
 !$omp private(itri,i,dofs_te,dofs_ti)
   do itri=1,numelms
@@ -464,7 +456,7 @@ endif
      element_dofs(:,2,itri) = dofs_ti
   end do
 !$omp end parallel do
-  call nvpl_blas_set_num_threads(init_threads)
+  call blas_serial_end(init_threads)
   do itri=1,numelms
      call vector_insert_block(te_f%vec,itri,1,element_dofs(:,1,itri),VEC_ADD)
      call vector_insert_block(ti_f%vec,itri,1,element_dofs(:,2,itri),VEC_ADD)
@@ -712,8 +704,8 @@ subroutine calculate_auxiliary_fields(ilin)
      type(vector_type), pointer :: vec => null()
   end type diagnostic_vector_ref
   type(diagnostic_vector_ref) :: output_vectors(diagnostic_field_count)
-  integer :: i, itri, izone, ibegin, iend, islot, init_threads, env_status
-  character(len=16) :: thread_setting
+  integer :: i, itri, izone, ibegin, iend, islot, init_threads
+
   logical :: parallel_output
   integer, dimension(MAX_PTS) :: mr
 
@@ -784,15 +776,7 @@ subroutine calculate_auxiliary_fields(ilin)
 
   numelms = local_elements()
 
-  init_threads = 1
-#ifdef _OPENMP
-  init_threads = omp_get_max_threads()
-#endif
-  call get_environment_variable('M3DC1_INIT_OMP_THREADS',thread_setting,status=env_status)
-  if(env_status.eq.0) then
-     read(thread_setting,*,iostat=env_status) init_threads
-     if(env_status.ne.0 .or. init_threads.lt.1) init_threads = 1
-  endif
+  init_threads = get_init_threads()
   ! The optional source, radiation, x-ray, and bootstrap paths retain their
   ! serial element loop until their helper routines have a separate audit.
   ! This diagnostic never requests FIELD_F. Heat and radiation source fields
@@ -875,7 +859,7 @@ subroutine calculate_auxiliary_fields(ilin)
   ! EM Torque density
   do ibegin=1,numelms,batch_elements
      iend = min(numelms,ibegin+batch_elements-1)
-     call nvpl_blas_set_num_threads(1)
+     call blas_serial_begin()
 !$omp parallel do if(parallel_output) num_threads(init_threads) schedule(static) default(shared) &
 !$omp private(itri,i,izone,mr,dofs)
      do itri=ibegin,iend
@@ -1451,7 +1435,7 @@ subroutine calculate_auxiliary_fields(ilin)
      end if
      end do
 !$omp end parallel do
-     call nvpl_blas_set_num_threads(init_threads)
+     call blas_serial_end(init_threads)
      if(parallel_output) then
         do itri=ibegin,iend
            do islot=1,diagnostic_field_count

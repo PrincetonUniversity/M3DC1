@@ -1594,8 +1594,8 @@ subroutine define_transport_coefficients()
 
 
   integer :: itri, izone, izone_index
-  integer :: numelms, def_fields,ier, init_threads, env_status
-  character(len=16) :: thread_setting, policy_setting, validate_setting
+  integer :: numelms, def_fields,ier, init_threads
+  character(len=16) :: policy_setting, validate_setting
   integer :: policy_status, validate_status
   real :: resistivity_diff_local, resistivity_diff_max, resistivity_scale_local, resistivity_scale_max
   real :: source_diff_local, source_diff_max, source_scale_local, source_scale_max
@@ -1718,15 +1718,7 @@ subroutine define_transport_coefficients()
   
   ! Calculate RHS
   numelms = local_elements()
-  init_threads = 1
-#ifdef _OPENMP
-  init_threads = omp_get_max_threads()
-#endif
-  call get_environment_variable('M3DC1_INIT_OMP_THREADS',thread_setting,status=env_status)
-  if(env_status.eq.0) then
-     read(thread_setting,*,iostat=env_status) init_threads
-     if(env_status.ne.0 .or. init_threads.lt.1) init_threads = 1
-  endif
+  init_threads = get_init_threads()
   ! Profile-backed resistivity models initialize a shared spline; retain
   ! the serial path for those and for unaudited optional source models.
   parallel_transport = resistivity_model_thread_safe(iresfunc) .and. ivisfunc.eq.0 .and. &
@@ -1759,7 +1751,7 @@ subroutine define_transport_coefficients()
         call define_element_quadrature(1,int_pts_aux,5)
         call define_fields(1,0,1,linear)
      endif
-     call nvpl_blas_set_num_threads(1)
+     call blas_serial_begin()
 !$omp parallel do num_threads(init_threads) schedule(static) default(shared) &
 !$omp private(itri,izone_index,izone)
      do itri=1,numelms
@@ -1776,7 +1768,7 @@ subroutine define_transport_coefficients()
         if(heat_source) element_dofs(:,7,itri) = q_func(izone)
      enddo
 !$omp end parallel do
-     call nvpl_blas_set_num_threads(init_threads)
+     call blas_serial_end(init_threads)
      call get_environment_variable('M3DC1_VALIDATE_RESISTIVITY_OMP',validate_setting,status=validate_status)
      if(validate_status.eq.0 .and. trim(validate_setting).eq.'1') then
         resistivity_diff_local = 0.
@@ -1858,7 +1850,7 @@ subroutine define_transport_coefficients()
         call define_element_quadrature(1,int_pts_aux,5)
         call define_fields(1,0,1,linear)
      endif
-     call nvpl_blas_set_num_threads(1)
+     call blas_serial_begin()
 !$omp parallel do num_threads(init_threads) schedule(static) default(shared) &
 !$omp private(itri,izone_index,izone)
      do itri=1,numelms
@@ -1873,7 +1865,7 @@ subroutine define_transport_coefficients()
         endif
      enddo
 !$omp end parallel do
-     call nvpl_blas_set_num_threads(init_threads)
+     call blas_serial_end(init_threads)
      call get_environment_variable('M3DC1_VALIDATE_RESISTIVITY_OMP',validate_setting,status=validate_status)
      if(validate_status.eq.0 .and. trim(validate_setting).eq.'1') then
         resistivity_diff_local = 0.

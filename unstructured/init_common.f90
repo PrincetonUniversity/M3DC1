@@ -143,8 +143,8 @@ subroutine init_perturbations
   implicit none
 
   type(field_type) :: psi_vec, phi_vec
-  integer :: itri, numelms, i, izone, ifield, init_threads, env_status
-  character(len=16) :: thread_setting
+  integer :: itri, numelms, i, izone, ifield, init_threads
+
   integer, dimension(MAX_PTS) :: imr
   vectype, dimension(dofs_per_element) :: dofs
   vectype, allocatable :: element_dofs(:,:,:)
@@ -160,15 +160,7 @@ subroutine init_perturbations
 
   numelms = local_elements()
   allocate(element_dofs(dofs_per_element,2,numelms),element_active(numelms))
-  init_threads = 1
-#ifdef _OPENMP
-  init_threads = omp_get_max_threads()
-#endif
-  call get_environment_variable('M3DC1_INIT_OMP_THREADS',thread_setting,status=env_status)
-  if(env_status.eq.0) then
-     read(thread_setting,*,iostat=env_status) init_threads
-     if(env_status.ne.0 .or. init_threads.lt.1) init_threads = 1
-  endif
+  init_threads = get_init_threads()
   if(numelms.gt.0) then
      call define_element_quadrature(1,int_pts_main,int_pts_tor)
      call define_fields(1,0,1,0)
@@ -178,7 +170,7 @@ subroutine init_perturbations
 
   ! init_random changes the Fortran random generator when eps is nonzero.
   ! Preserve its element order in that case.
-  call nvpl_blas_set_num_threads(1)
+  call blas_serial_begin()
 !$omp parallel do if(eps.eq.0.) num_threads(init_threads) schedule(static) default(shared) &
 !$omp private(itri,izone,imr,dofs)
   do itri=1,numelms
@@ -234,7 +226,7 @@ subroutine init_perturbations
      element_dofs(:,2,itri) = dofs
   end do
 !$omp end parallel do
-  call nvpl_blas_set_num_threads(init_threads)
+  call blas_serial_end(init_threads)
   do itri=1,numelms
      if(.not.element_active(itri)) cycle
      call vector_insert_block(psi_vec%vec,itri,1,element_dofs(:,1,itri),VEC_ADD)
@@ -274,8 +266,8 @@ subroutine den_eq
   implicit none
 
   type(field_type) :: den_vec
-  integer :: itri, numelms, def_fields, init_threads, env_status
-  character(len=16) :: thread_setting
+  integer :: itri, numelms, def_fields, init_threads
+
   logical :: parallel_density
   
   real :: val, val2
@@ -332,15 +324,7 @@ subroutine den_eq
 #endif
 
   numelms = local_elements()
-  init_threads = 1
-#ifdef _OPENMP
-  init_threads = omp_get_max_threads()
-#endif
-  call get_environment_variable('M3DC1_INIT_OMP_THREADS',thread_setting,status=env_status)
-  if(env_status.eq.0) then
-     read(thread_setting,*,iostat=env_status) init_threads
-     if(env_status.ne.0 .or. init_threads.lt.1) init_threads = 1
-  endif
+  init_threads = get_init_threads()
   parallel_density = init_threads.gt.1 .and. iread_ne.eq.0 .and. &
        idenfunc.eq.2 .and. ipellet.eq.0 .and. linear.eq.0
 
@@ -352,7 +336,7 @@ subroutine den_eq
         call define_element_quadrature(1,int_pts_main,int_pts_tor)
         call define_fields(1,0,1,0)
      endif
-     call nvpl_blas_set_num_threads(1)
+     call blas_serial_begin()
 !$omp parallel do num_threads(init_threads) schedule(static) default(shared) &
 !$omp private(itri,dofs)
      do itri=1,numelms
@@ -369,7 +353,7 @@ subroutine den_eq
         element_dofs(:,itri) = dofs
      end do
 !$omp end parallel do
-     call nvpl_blas_set_num_threads(init_threads)
+     call blas_serial_end(init_threads)
      do itri=1,numelms
         call vector_insert_block(den_vec%vec,itri,1,element_dofs(:,itri),VEC_ADD)
      end do
@@ -749,8 +733,8 @@ subroutine nre_eq
   implicit none
 
   type(field_type) :: nre_vec
-  integer :: itri, numelms, def_fields, init_threads, env_status
-  character(len=16) :: thread_setting
+  integer :: itri, numelms, def_fields, init_threads
+
   real :: rate, nr_a, nr_b, nr_w
   vectype, dimension(dofs_per_element) :: dofs
   real, dimension(MAX_PTS) :: n, rr, mask, nr_f1, nr_f2
@@ -769,20 +753,12 @@ subroutine nre_eq
   numelms = local_elements()
   allocate(element_dofs(dofs_per_element,numelms), &
        element_axis_value(numelms),element_axis_found(numelms))
-  init_threads = 1
-#ifdef _OPENMP
-  init_threads = omp_get_max_threads()
-#endif
-  call get_environment_variable('M3DC1_INIT_OMP_THREADS',thread_setting,status=env_status)
-  if(env_status.eq.0) then
-     read(thread_setting,*,iostat=env_status) init_threads
-     if(env_status.ne.0 .or. init_threads.lt.1) init_threads = 1
-  endif
+  init_threads = get_init_threads()
   if(numelms.gt.0) then
      call define_element_quadrature(1,int_pts_main,int_pts_tor)
      call define_fields(1,0,1,0)
   endif
-  call nvpl_blas_set_num_threads(1)
+  call blas_serial_begin()
 !$omp parallel do num_threads(init_threads) schedule(static) default(shared) &
 !$omp private(itri,dofs)
   do itri=1,numelms
@@ -808,7 +784,7 @@ subroutine nre_eq
           element_axis_value(itri) = real(sum(ps079(:,OP_GS))*sum(bz079(:,OP_1)))
   end do
 !$omp end parallel do
-  call nvpl_blas_set_num_threads(init_threads)
+  call blas_serial_end(init_threads)
   do itri=1,numelms
      call vector_insert_block(nre_vec%vec,itri,1,element_dofs(:,itri),VEC_ADD)
      if(element_axis_found(itri)) then
@@ -840,8 +816,8 @@ subroutine nre_per
   implicit none
 
   type(field_type) :: nre_vec
-  integer :: numelms, itri, def_fields, init_threads, env_status
-  character(len=16) :: thread_setting
+  integer :: numelms, itri, def_fields, init_threads
+
   real :: rate, nr_a, nr_b, nr_w
   vectype, dimension(dofs_per_element) :: dofs
   real, dimension(MAX_PTS) :: n, p
@@ -855,20 +831,12 @@ subroutine nre_per
 
   numelms = local_elements()
   allocate(element_dofs(dofs_per_element,numelms))
-  init_threads = 1
-#ifdef _OPENMP
-  init_threads = omp_get_max_threads()
-#endif
-  call get_environment_variable('M3DC1_INIT_OMP_THREADS',thread_setting,status=env_status)
-  if(env_status.eq.0) then
-     read(thread_setting,*,iostat=env_status) init_threads
-     if(env_status.ne.0 .or. init_threads.lt.1) init_threads = 1
-  endif
+  init_threads = get_init_threads()
   if(numelms.gt.0) then
      call define_element_quadrature(1,int_pts_main,int_pts_tor)
      call define_fields(1,0,1,0)
   endif
-  call nvpl_blas_set_num_threads(1)
+  call blas_serial_begin()
 !$omp parallel do num_threads(init_threads) schedule(static) default(shared) &
 !$omp private(itri,dofs)
   do itri=1,numelms
@@ -885,7 +853,7 @@ subroutine nre_per
      element_dofs(:,itri) = dofs
   end do
 !$omp end parallel do
-  call nvpl_blas_set_num_threads(init_threads)
+  call blas_serial_end(init_threads)
   do itri=1,numelms
      call vector_insert_block(nre_vec%vec,itri,1,element_dofs(:,itri),VEC_ADD)
   enddo

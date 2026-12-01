@@ -1151,8 +1151,8 @@ subroutine gradshafranov_solve
 
   type(matrix_type) :: gs_matrix
 
-  integer :: itri, i, ier, itnum, ibound, izone, init_threads, env_status
-  character(len=16) :: thread_setting
+  integer :: itri, i, ier, itnum, ibound, izone, init_threads
+
   integer :: numelms, numnodes
   real :: feedfac
 
@@ -1470,20 +1470,12 @@ endif
 
   if(myrank.eq.0 .and. iprint.ge.2) print *, '  populating'
   allocate(post_element_dofs(dofs_per_element,4,numelms))
-  init_threads = 1
-#ifdef _OPENMP
-  init_threads = omp_get_max_threads()
-#endif
-  call get_environment_variable('M3DC1_INIT_OMP_THREADS',thread_setting,status=env_status)
-  if(env_status.eq.0) then
-     read(thread_setting,*,iostat=env_status) init_threads
-     if(env_status.ne.0 .or. init_threads.lt.1) init_threads = 1
-  endif
+  init_threads = get_init_threads()
   if(numelms.gt.0) then
      call define_element_quadrature(1,int_pts_main,int_tor)
      call define_fields(1,0,1,0)
   endif
-  call nvpl_blas_set_num_threads(1)
+  call blas_serial_begin()
 !$omp parallel do num_threads(init_threads) schedule(static) default(shared) &
 !$omp private(itri,i,izone,tf,temp)
   do itri=1,numelms
@@ -1519,7 +1511,7 @@ endif
      if(irot.ne.0) post_element_dofs(:,4,itri) = temp(:,4)
   end do
 !$omp end parallel do
-  call nvpl_blas_set_num_threads(init_threads)
+  call blas_serial_end(init_threads)
   do itri=1,numelms
      call vector_insert_block(b1vecini_vec%vec,itri,1,post_element_dofs(:,1,itri),VEC_ADD)
      call vector_insert_block(b2vecini_vec%vec,itri,1,post_element_dofs(:,2,itri),VEC_ADD)
@@ -1743,7 +1735,7 @@ endif
      call define_element_quadrature(1,int_pts_main,int_tor)
      call define_fields(1,0,1,0)
   endif
-  call nvpl_blas_set_num_threads(1)
+  call blas_serial_begin()
 !$omp parallel do num_threads(init_threads) schedule(static) default(shared) private(itri)
   do itri=1,numelms
      call define_element_quadrature(itri, int_pts_main, int_tor)
@@ -1760,7 +1752,7 @@ endif
      post_temperature_dofs(:,2,itri) = intx2(mu79(:,:,OP_1),temp79b)
   end do
 !$omp end parallel do
-  call nvpl_blas_set_num_threads(init_threads)
+  call blas_serial_end(init_threads)
   do itri=1,numelms
      call vector_insert_block(b1vecini_vec%vec,itri,1,post_temperature_dofs(:,1,itri),VEC_ADD)
      call vector_insert_block(b2vecini_vec%vec,itri,1,post_temperature_dofs(:,2,itri),VEC_ADD)
@@ -2382,8 +2374,8 @@ subroutine fundef2(error)
 
   real, intent(out) :: error
 
-  integer :: i, itri, numelms, ier, iout, init_threads, env_status
-  character(len=16) :: thread_setting
+  integer :: i, itri, numelms, ier, iout, init_threads
+
   real :: pso, psm, dpsii, norm, temp1(2), temp2(2)
   vectype, dimension(dofs_per_element) :: temp3, temp4
   vectype, allocatable :: element_dofs(:,:,:)
@@ -2410,15 +2402,7 @@ subroutine fundef2(error)
        element_norm(numelms),element_error(numelms))
   element_norm = 0.
   element_error = 0.
-  init_threads = 1
-#ifdef _OPENMP
-  init_threads = omp_get_max_threads()
-#endif
-  call get_environment_variable('M3DC1_INIT_OMP_THREADS',thread_setting,status=env_status)
-  if(env_status.eq.0) then
-     read(thread_setting,*,iostat=env_status) init_threads
-     if(env_status.ne.0 .or. init_threads.lt.1) init_threads = 1
-  endif
+  init_threads = get_init_threads()
 
   ! define_fields updates shared hyperviscosity coefficients. Initialize
   ! them once before workers compute independent element contributions.
@@ -2427,7 +2411,7 @@ subroutine fundef2(error)
      call define_fields(1,0,1,0)
   endif
 
-  call nvpl_blas_set_num_threads(1)
+  call blas_serial_begin()
 !$omp parallel do num_threads(init_threads) schedule(static) default(shared) &
 !$omp private(itri,izone,i,iout,mr,pso,psm,pp0,a0,ap,p,ffp0,f,psinb,temp3,temp4)
   do itri=1,numelms
@@ -2534,7 +2518,7 @@ subroutine fundef2(error)
      element_error(itri) = abs(int2(ri_79,temp79c))
   end do
 !$omp end parallel do
-  call nvpl_blas_set_num_threads(init_threads)
+  call blas_serial_end(init_threads)
 
   do itri=1,numelms
      call vector_insert_block(fun1_vec%vec,itri,1,element_dofs(:,1,itri),VEC_ADD)
@@ -2922,8 +2906,8 @@ end subroutine readpgfiles
    real, intent(out) :: error
    
    real :: norm, temp1(2), temp2(2)
-   integer :: itri, nelms, def_fields, ier, ieqs_temp, izone, init_threads, env_status
-   character(len=16) :: thread_setting
+   integer :: itri, nelms, def_fields, ier, ieqs_temp, izone, init_threads
+
    
    norm = 0.
    error = 0.
@@ -2938,20 +2922,12 @@ end subroutine readpgfiles
    endif
 
    nelms = local_elements()
-   init_threads = 1
-#ifdef _OPENMP
-   init_threads = omp_get_max_threads()
-#endif
-   call get_environment_variable('M3DC1_INIT_OMP_THREADS',thread_setting,status=env_status)
-   if(env_status.eq.0) then
-      read(thread_setting,*,iostat=env_status) init_threads
-      if(env_status.ne.0 .or. init_threads.lt.1) init_threads = 1
-   endif
+   init_threads = get_init_threads()
    if(nelms.gt.0) then
       call define_element_quadrature(1,int_pts_diag,int_tor)
       call define_fields(1,0,0,1)
    endif
-   call nvpl_blas_set_num_threads(1)
+   call blas_serial_begin()
 !$omp parallel do num_threads(init_threads) schedule(static) default(shared) &
 !$omp private(itri,izone) reduction(+:norm,error)
    do itri=1, nelms
@@ -2982,7 +2958,7 @@ end subroutine readpgfiles
       error = error + abs(int2(ri_79,temp79e))
    end do
 !$omp end parallel do
-   call nvpl_blas_set_num_threads(init_threads)
+   call blas_serial_end(init_threads)
 
    eqsubtract = ieqs_temp
 

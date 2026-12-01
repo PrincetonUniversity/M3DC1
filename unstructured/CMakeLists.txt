@@ -24,6 +24,7 @@ set(M3DC1_LIBRARY_SOURCES
   coils.f90
   control.f90
   diagnostics.f90
+  m3dc1_thread_config.f90
   nvpl_blas_threads.f90
   nvpl_blas_threads.c
   electric_field.f90

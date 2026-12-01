@@ -41,8 +41,8 @@ contains
     type(field_type) :: psi_f, bf_f, bfp_f, bz_f, den_f, te_f, pexternal_f
     type(field_type) :: p_f 
     integer :: itri, numelms, ifpbound, ier, ipsibound, ipsifpbound, i, k1
-    integer :: ibegin, iend, islot, batch_size, init_threads, env_status
-    character(len=16) :: thread_setting
+    integer :: ibegin, iend, islot, batch_size, init_threads
+
     real :: hyper_fac, compute_wall, insert_wall, wall_start
     vectype, dimension(dofs_per_element,dofs_per_element,2,2) :: temp
     type(vmec_element_values), allocatable :: element_values(:)
@@ -121,15 +121,7 @@ contains
 
     numelms = local_elements()
 
-    init_threads = 1
-#ifdef _OPENMP
-    init_threads = omp_get_max_threads()
-    call get_environment_variable('M3DC1_INIT_OMP_THREADS',thread_setting,status=env_status)
-    if(env_status.eq.0) then
-      read(thread_setting,*,iostat=env_status) init_threads
-      if(env_status.ne.0 .or. init_threads.lt.1) init_threads = 1
-    endif
-#endif
+    init_threads = get_init_threads()
     if(init_threads.gt.1) then
       ! define_fields refreshes these rank-wide values on every element.
       if(ihypdx.eq.0) then
@@ -142,7 +134,7 @@ contains
       hypv = hyperv*hyper_fac
       hypc = hyperc*hyper_fac
       hypp = hyperp*hyper_fac
-      call nvpl_blas_set_num_threads(1)
+      call blas_serial_begin()
     endif
 
     batch_size = max(1,min(numelms,256))
@@ -205,7 +197,7 @@ contains
            insert_wall = insert_wall + vmec_wall_time()-wall_start
     enddo
     deallocate(element_values)
-    if(init_threads.gt.1) call nvpl_blas_set_num_threads(init_threads)
+    if(init_threads.gt.1) call blas_serial_end(init_threads)
     if(myrank.eq.0 .and. itimer.eq.1) then
       print *, '  VMEC ELEMENT COMPUTE WALL ', compute_wall
       print *, '  VMEC ELEMENT INSERT WALL ', insert_wall

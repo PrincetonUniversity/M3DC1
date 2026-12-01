@@ -22,8 +22,8 @@ contains
     type(matrix_type) :: st_matrix 
     integer :: itri, numelms, ier
     integer :: inode, numnodes, ibegin, iend, islot
-    integer :: init_threads, env_status, batch_size
-    character(len=16) :: thread_setting
+    integer :: init_threads, batch_size
+
     real :: hyper_fac, compute_wall, insert_wall, wall_start, phase_start
     vectype, dimension(dofs_per_element) :: rst_dofs, zst_dofs
     vectype, dimension(dofs_per_element, dofs_per_element) :: mat_dofs
@@ -46,15 +46,7 @@ contains
 
     numelms = local_elements()
 
-    init_threads = 1
-#ifdef _OPENMP
-    init_threads = omp_get_max_threads()
-    call get_environment_variable('M3DC1_INIT_OMP_THREADS',thread_setting,status=env_status)
-    if(env_status.eq.0) then
-      read(thread_setting,*,iostat=env_status) init_threads
-      if(env_status.ne.0 .or. init_threads.lt.1) init_threads = 1
-    endif
-#endif
+    init_threads = get_init_threads()
 
     if(init_threads.gt.1 .and. numelms.gt.0) then
       compute_wall = 0.
@@ -75,7 +67,7 @@ contains
       allocate(rst_buffer(dofs_per_element,batch_size))
       allocate(zst_buffer(dofs_per_element,batch_size))
       allocate(mat_buffer(dofs_per_element,dofs_per_element,batch_size))
-      call nvpl_blas_set_num_threads(1)
+      call blas_serial_begin()
       do ibegin=1,numelms,batch_size
         iend = min(numelms,ibegin+batch_size-1)
 #ifdef _OPENMP
@@ -107,7 +99,7 @@ contains
              insert_wall = insert_wall + geometry_wall_time()-wall_start
 #endif
       enddo
-      call nvpl_blas_set_num_threads(init_threads)
+      call blas_serial_end(init_threads)
       if(myrank.eq.0 .and. itimer.eq.1) then
         print *, '  GEOMETRY ELEMENT COMPUTE WALL ', compute_wall
         print *, '  GEOMETRY ELEMENT INSERT WALL ', insert_wall
