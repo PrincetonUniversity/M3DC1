@@ -99,7 +99,7 @@ public:
   int solve_with_guess(FieldID field_id, FieldID xVec_guess);
 
 #ifdef PETSC_USE_CUDSS
-  // cuDSS block-Jacobi PCShell solve (petsc_cudss_solve.c); real builds only
+  // cuDSS block-Jacobi PCShell solve (petsc_cudss_solve.c)
   int solve_cudss(FieldID field_id);
   int solve_cudss_with_guess(FieldID field_id, FieldID xVec_guess);
 #endif

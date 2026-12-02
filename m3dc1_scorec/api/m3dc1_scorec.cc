@@ -3895,7 +3895,10 @@ int m3dc1_matrix_solve(int* matrix_id, FieldID* rhs_sol) //solveSysEqu_
   } else {
 #endif
   (dynamic_cast<matrix_solve*>(mat))->solve(*rhs_sol);
-#if defined(PETSC_USE_CUDSS) || defined(PETSC_USE_CUDSS_MG)
+#ifdef PETSC_USE_CUDSS_MG
+  }
+#endif
+#ifdef PETSC_USE_CUDSS
   }
 #endif
 

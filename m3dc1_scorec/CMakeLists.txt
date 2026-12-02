@@ -74,11 +74,11 @@ target_compile_definitions(m3dc1_scorec PRIVATE M3DC1_PETSC)
 
 if(ENABLE_CUDSS)
   target_link_libraries(m3dc1_scorec PRIVATE m3dc1_cudss)
-  target_compile_definitions(m3dc1_scorec PRIVATE PETSC_USE_CUDSS)
+  target_compile_definitions(m3dc1_scorec PUBLIC PETSC_USE_CUDSS)
 endif()
 if(ENABLE_CUDSS_MG)
   target_link_libraries(m3dc1_scorec PRIVATE m3dc1_cudss_mg)
-  target_compile_definitions(m3dc1_scorec PRIVATE PETSC_USE_CUDSS_MG)
+  target_compile_definitions(m3dc1_scorec PUBLIC PETSC_USE_CUDSS_MG)
 endif()
 
 # --- Utility executables (SCOREC tools) ---

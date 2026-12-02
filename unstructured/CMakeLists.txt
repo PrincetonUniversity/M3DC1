@@ -33,7 +33,7 @@ set(M3DC1_LIBRARY_SOURCES
   fftw_fortran.c
   geometry.f90
   get_pc_skip_count.f90
-  gsl_wrapper.c
+  math_wrapper.c
   gradshafranov.f90
   gyroviscosity.f90
   harned_mikic.f90
@@ -220,7 +220,6 @@ endif()
 
 find_package(MPI REQUIRED)
 find_package(HDF5 COMPONENTS Fortran HL REQUIRED)
-find_package(GSL REQUIRED)
 find_package(LAPACK REQUIRED)
 find_path(FFTW3_INCLUDE_DIR NAMES fftw3.h REQUIRED)
 find_library(FFTW3_LIBRARY NAMES fftw3 REQUIRED)
@@ -247,7 +246,6 @@ target_link_libraries(m3dc1_library PUBLIC
   PETSc::PETSc
   hdf5::hdf5_fortran
   hdf5::hdf5_hl_fortran
-  GSL::gsl
   LAPACK::LAPACK
   ${FFTW3_LIBRARY}
 )
