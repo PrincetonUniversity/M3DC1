@@ -294,6 +294,7 @@ module basic
                          ! 3 = parallel electron pressure gradient only
   integer :: no_vdg_T    ! 1 = do not include the V dot Grad(T) terms in temperature equation (for debug) 
   integer :: ibootstrap  ! bootstrap current model
+  integer :: ibootstrap_pr  ! bootstrap current pressure term flag
   integer :: irunaway    ! runaway electron model
   real    :: cre         ! runaway speed
   integer :: ra_cyc      ! runaway subcycle
@@ -823,12 +824,8 @@ end module m3dc1_omp
 
 !cj velocity equation profiling
 module m3dc1_vel_prof
-#if PETSC_VERSION >= 39
 #include <petsc/finclude/petscksp.h>
       use petscksp
-#else
-#include <petsc/finclude/petscsysdef.h>
-#endif
       implicit none
       PetscLogStage  stageI,stageA,stageS
 end module m3dc1_vel_prof

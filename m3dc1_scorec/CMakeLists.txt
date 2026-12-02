@@ -268,7 +268,7 @@ endif()
 #target_link_libraries(ghosting_test ${TARGET_LIB_NAME})
 #INSTALL(TARGETS ghosting_test RUNTIME DESTINATION ${CMAKE_INSTALL_PREFIX}/bin)
 
-#binary distribution package
+# CPack configuration for binary distribution
 set(CPACK_GENERATOR "TGZ")
 set(CPACK_PACKAGE_VERSION "1.0.1")
 include(CPack)

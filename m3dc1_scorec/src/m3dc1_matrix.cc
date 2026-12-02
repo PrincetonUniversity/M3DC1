@@ -472,18 +472,12 @@ int m3dc1_matrix::preAllocateParaMat() {
   int bs = dofPerEnt ? dofPerEnt : 1;
   int numBlocks = num_own_dof / bs;
   int numBlockNode = dofPerEnt / bs;
-  // cj    if (PCU_Comm_Self()==1) std::cout<<"[M3DC1 INFO] "<<__func__<<":
-  // bs="<<bs<<" num_own_dof="<<num_own_dof<<" numBlocks="<<numBlocks<<"
-  // dofPerEnt="<<dofPerEnt<<" numBlockNode="<<numBlockNode<<"\n";
 
   std::vector<PetscInt> dnnz(numBlocks), onnz(numBlocks);
   int startDof, endDofPlusOne;
   m3dc1_field_getowndofid(&fieldOrdering, &startDof, &endDofPlusOne);
 
   int num_vtx = m3dc1_mesh::instance()->num_local_ent[0], inode;
-  // cj    if (PCU_Comm_Self()==1) std::cout<<"[M3DC1 INFO] "<<__func__<<":
-  // startDof="<<startDof<<" endDofPlusOne="<<endDofPlusOne<<"
-  // num_vtx="<<num_vtx<<"\n";
 
   int nnzStash = 0;
   int brgType = mesh->getDimension();
@@ -593,10 +587,6 @@ int matrix_solve::setUpRemoteAStruct() {
   MatSeqBAIJSetPreallocation(remoteA, dofPerVar, 0, &nnz_remote[0]);
   ierr = MatSetUp(remoteA);
   CHKERRQ(ierr);
-  // cj  if (!PCU_Comm_Self()) std::cout<<"[M3DC1 INFO] "<<__func__<<":
-  // MatCreate remoteA bs="<<dofPerVar<<" total_num_dof="<<total_num_dof<<"
-  // num_vtx="<<num_vtx<<" mat_dim="<<total_num_dof*num_vtx<<"
-  // num_values="<<num_values<<" total_num_dof="<<total_num_dof<<"\n";
   return M3DC1_SUCCESS;
 }
 
@@ -620,9 +610,6 @@ int m3dc1_matrix::preAllocateSeqMat() {
     bs = dofPerEnt;
   int numBlocks = num_dof / bs;
   int numBlockNode = dofPerEnt / bs;
-  // cj//    if (!PCU_Comm_Self()) std::cout<<"[M3DC1 INFO] "<<__func__<<":
-  // bs="<<bs<<" num_own_dof="<<num_dof<<" numBlocks="<<numBlocks<<"
-  // dofPerEnt="<<dofPerEnt<<" numBlockNode="<<numBlockNode<<"\n";
   std::vector<PetscInt> nnz(numBlocks);
   int brgType = 2;
   if (mesh->getDimension() == 3)
@@ -709,9 +696,6 @@ int m3dc1_matrix::setupParaMat() {
 #endif
   ierr = MatSetFromOptions(_A);
   CHKERRQ(ierr);
-  // cj  if (!PCU_Comm_Self()) std::cout<<"[M3DC1 INFO] "<<__func__<<":
-  // MatCreate A num_own_dof="<<num_own_dof<<" num_own_ent="<<num_own_ent<<"
-  // dofPerEnt="<<dofPerEnt<<" mat_dim="<<mat_dim<<"\n";
   return M3DC1_SUCCESS;
 }
 
@@ -737,9 +721,6 @@ int m3dc1_matrix::setupSeqMat() {
   ierr = MatSetBlockSize(_A, dofPerEnt);
   ierr = MatSetFromOptions(_A);
   CHKERRQ(ierr);
-  // cj  if (!PCU_Comm_Self()) std::cout<<"[M3DC1 INFO] "<<__func__<<":
-  // MatCreate A num_local_dof="<<num_dof<<" num_local_ent="<<num_ent<<"
-  // dofPerEnt="<<dofPerEnt<<" mat_dim="<<mat_dim<<"\n";
   return M3DC1_SUCCESS;
 }
 

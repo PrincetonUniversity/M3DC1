@@ -97,12 +97,12 @@ end subroutine add_group
 ! reads input namelist
 !=========================
 subroutine input
+  use mpi
   use basic
 
   implicit none
 
   integer :: ierr
-#include "mpif.h"
 
   call set_defaults
 
@@ -424,6 +424,7 @@ subroutine set_defaults
   call add_var_int("itwofluid", itwofluid, 0, &
        "1: -electron 2F,  2: ion 2F", model_grp)
   call add_var_int("ibootstrap", ibootstrap, 0, "", model_grp)
+  call add_var_int("ibootstrap_pr", ibootstrap_pr, 0, "", model_grp)
   call add_var_int("irunaway", irunaway, 0, "", model_grp)
   call add_var_int("irunaway_kinetic", irunaway_kinetic, 0, &
        "1: Couple runaway electron parallel/perpendicular pressure to MHD", model_grp)
@@ -1355,16 +1356,8 @@ subroutine validate_input
   use resistive_wall
   use kprad_m3dc1
 
-#if PETSC_VERSION >= 38
   use petsc
   implicit none
-#elif PETSC_VERSION >= 36
-  implicit none
-#include "petsc/finclude/petsc.h"
-#else
-  implicit none
-#include "finclude/petsc.h"
-#endif
 
   integer :: ier,i
   real :: de

@@ -9,6 +9,7 @@ module restart_hdf5
 contains
   
   subroutine rdrestart_hdf5()
+    use mpi
     use basic
     use hdf5_output
     use hdf5
@@ -20,7 +21,6 @@ contains
 
     implicit none
 
-    include 'mpif.h'
 
     integer :: error
     integer(HID_T) :: root_id, scalar_group_id, time_id, eq_time_id, pel_group_id, mesh_id
@@ -264,6 +264,10 @@ contains
     call read_scalar(scalar_group_id, "i_control%err_p_old", i_control%err_p_old, ntime, error)
     call read_scalar(scalar_group_id, "n_control%err_i",     n_control%err_i,     ntime, error)
     call read_scalar(scalar_group_id, "n_control%err_p_old", n_control%err_p_old, ntime, error)
+
+    if(ikprad.ne.0 .and. ikprad_in.ne.0 .and. version_in.ge.44) then
+       call read_scalar(scalar_group_id, "kprad_dt", kprad_dt, ntime, error)
+    end if
 
     call h5gclose_f(scalar_group_id, error)
 

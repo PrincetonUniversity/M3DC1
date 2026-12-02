@@ -59,6 +59,7 @@ contains
   !
   ! ======================================================================
   subroutine marker
+    use mpi
     use basic
     use hdf5_output
     use diagnostics
@@ -66,7 +67,6 @@ contains
 
     implicit none
 
-    include 'mpif.h'
 
     integer :: ier,i
     call mark_fields(0);
@@ -80,6 +80,7 @@ contains
   ! writes output and restart files
   ! ======================================================================
   subroutine output
+    use mpi
     use basic
     use hdf5_output
     use diagnostics
@@ -89,7 +90,6 @@ contains
 
     implicit none
 
-    include 'mpif.h'
 
     integer :: ier
     real :: tstart, tend, diff, gamma_std, gamma_mean
@@ -305,6 +305,7 @@ subroutine hdf5_write_parameters(error)
   call write_real_attr(root_id, "ion_mass"   , ion_mass,   error)
   call write_real_attr(root_id, "frequency"  , frequency,  error)
   call write_int_attr (root_id, "ibootstrap_model", ibootstrap_model, error)
+  call write_int_attr (root_id, "ibootstrap_pr", ibootstrap_pr, error)
   call write_real_attr(root_id, "bootstrap_alpha", bootstrap_alpha, error)
   call write_real_attr(root_id, "eta_te_offset", eta_te_offset, error)
   call write_int_attr (root_id, "imag_probes", imag_probes, error)
@@ -665,13 +666,13 @@ end subroutine hdf5_write_timings
 ! hdf5_write_time_slice
 ! =====================
 subroutine hdf5_write_time_slice(equilibrium, error)
+  use mpi
   use hdf5
   use hdf5_output
   use basic
 
   implicit none
 
-  include 'mpif.h'
   
   integer, intent(out) :: error
   integer, intent(in) :: equilibrium

@@ -1,6 +1,7 @@
 module scorec_matrix_mod
 
   use element
+  use mpi
 
   implicit none
 
@@ -147,11 +148,15 @@ contains
     call PetscMemorySetGetMaximumUsage(ierr);
   end subroutine printMemStatTotalStart
   subroutine printMemStatTotal
-#include "petsc/finclude/petsc.h"
     !call cc_printMemStatTotal
     use petsc
     implicit none
-    PetscLogDouble :: mem, mem_max
+    ! PetscMemoryGetCurrentUsage and PetscMemoryGetMaximumUsage return these as
+    ! PetscLogDouble. They are declared double precision rather than with that
+    ! macro because including petsc/finclude/petsc.h makes CMake's Makefile
+    ! Fortran dependency scanner hang. The petsc module's interfaces reject any
+    ! other kind, so a mismatch fails to compile.
+    double precision :: mem, mem_max
     integer :: myrank, ierr
 
     call MPI_Comm_rank(MPI_COMM_WORLD, myrank, ierr)
@@ -188,16 +193,8 @@ contains
 
 #ifndef M3DC1_TRILINOS
 
-#if PETSC_VERSION >= 38
     use petsc
     implicit none
-#elif PETSC_VERSION >= 36
-    implicit none
-#include "petsc/finclude/petsc.h"
-#else
-    implicit none
-#include "finclude/petsc.h"
-#endif
 
 #endif
 
@@ -445,16 +442,8 @@ contains
   subroutine scorec_matrix_solve(mat, v, ierr)
     use vector_mod
 
-#if PETSC_VERSION >= 38
     use petsc
     implicit none
-#elif PETSC_VERSION >= 36
-    implicit none
-#include "petsc/finclude/petsc.h"
-#else
-    implicit none
-#include "finclude/petsc.h"
-#endif
     
     type(scorec_matrix), intent(in) :: mat
     type(vector_type), intent(inout) :: v
@@ -499,16 +488,8 @@ contains
 
   subroutine scorec_matrix_solve_with_guess(mat, v, x_guess, ierr)
    use vector_mod
-#if PETSC_VERSION >= 38
    use petsc
    implicit none
-#elif PETSC_VERSION >= 36
-   implicit none
-#include "petsc/finclude/petsc.h"
-#else
-   implicit none
-#include "finclude/petsc.h"
-#endif
    
    type(scorec_matrix), intent(in) :: mat
    type(vector_type), intent(inout) :: v, x_guess

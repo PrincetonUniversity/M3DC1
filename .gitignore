@@ -56,3 +56,5 @@ doc/*
 
 #petsc-cudss
 m3d-c1_preconditioner_standalone/deps/cudss/lib
+
+.DS_Store
