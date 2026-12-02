@@ -11,6 +11,13 @@ end module physconst
 module HT_funcs
     use physconst
     implicit none
+
+    ! RiD: HT grid in x = (v/vT0)^2, built once at load time (static, thread-safe)
+    integer, parameter :: N = 5000
+    real(dp), parameter :: xmax = 50.0_dp
+    real(dp), parameter :: dx = xmax / real(N-1, dp)
+    integer, private :: i_ht ! RiD: implied-do index for x_ht initializer
+    real(dp) :: x_ht(N) = [(dx * real(i_ht-1, dp), i_ht = 1, N)]
 contains
 
     function getf(v, n0, vT0, tau) result(f)
@@ -22,6 +29,15 @@ contains
         expo = -((v**3 / vT0**3) + 3.d0*tau)**(2.d0/3.d0)
         f = prefactor * exp(expo)
     end function getf 
+
+    function getfnorm(v, n0, vT0, tau) result(f)
+        real(dp), intent(in) :: v, n0, vT0, tau
+        real(dp) :: f
+        real(dp) :: prefactor, expo
+
+        expo = -((v**3 / vT0**3) + 3.d0*tau)**(2.d0/3.d0)
+        f = 1.0 * exp(expo)
+    end function getfnorm
 
     function getfm(v, n0, vt) result(fm)
         real(dp), intent(in) :: v, n0, vt
@@ -140,50 +156,32 @@ contains
         !real(dp), intent(in) :: td ! usually 0 but added here
         real(dp) :: nHT
 
-        integer, parameter :: N = 50000
-        real(dp), parameter :: xmax = 50.0_dp
         real(dp), parameter :: lnA = 15.0_dp
 
         ! put other stuff used here
-        real(dp) :: vT0, vT
+        real(dp) :: vT0 !, vT ! RiD: vT only needed for the cold population (getfm)
         real(dp) :: nu0, tau
         real(dp) :: vc
-        real(dp) :: dx
-        real(dp), dimension(N) :: x, v, ftot, integrand
+        real(dp), dimension(N) :: v, integrand
+        real(dp) :: ftoti, prefactor
         integer :: i, i0
 
         ! thermal velocities
         vT0 = sqrt(2.0_dp * T0 * e / me)
-        vT  = sqrt(2.0_dp * temp  * e / me)
+        !vT  = sqrt(2.0_dp * temp  * e / me)
 
         ! col freq
         nu0 = getnu0(ne, T0)
         tau = getTau(nu0, t, 0.0_dp)
 
-    
-        dx = xmax / real(N-1, dp) ! for the linspace
 
-        do i = 1, N
-            x(i) = dx * real(i-1, dp)
-            v(i) = sqrt(x(i)) * vT0
-        end do
-
-        ! get the total distribution 
-        do i = 1, N
-!~             ftot(i) = getfm(v(i), ne, vT) + &
-!~                     getf(v(i), ne, vT0, tau) ! cold + hot pop. 
-            ftot(i) = getf(v(i), ne, vT0, tau) ! cold + hot pop. 
-        end do
+        v = sqrt(x_ht) * vT0 ! RiD: x_ht is the module-level grid
 
         ! critical v at the instantaneous electric field
         vc = get_vc(temp, Efield, ne)
         !print *, "vc =", vc
-
-
         ! integral doesn't start from 0 so find the first index of v over v_critical
-
         i0 = N + 1
-
         do i = 1, N
             if (v(i) >= vc) then
                 i0 = i
@@ -191,22 +189,17 @@ contains
             end if
         end do
 
-        ! array for integrand  
-       ! do i = i0, N
-            !integrand(i) = 4.0_dp*pi * (v(i)**2 - vc**2) * ftot(i)
-        !    integrand(i) = 4.0_dp*pi * (v(i)-vc)*(v(i)+vc) * ftot(i)
-       ! end do
-
-       
-       if (i0 <= N) then
+       if (i0 <= N) then ! Only need to caluclate if critical v is within grid
             integrand = 0.0_dp
 
             do i = i0, N
-                !integrand(i) = 4.0_dp*pi * (v(i)**2 - vc**2) * ftot(i)
-                integrand(i) = 4.0_dp*pi * max(0.0_dp, v(i)**2 - vc**2) * ftot(i)
+                ftoti = getfnorm(v(i), ne, vT0, tau) ! RiD: This is the HT distribution value at this grid point
+                integrand(i) =  max(0.0_dp, v(i)**2 - vc**2) * ftoti
             end do
 
-            nHT = integrate(v(i0:N), integrand(i0:N))
+            prefactor = ne / (pi**1.5d0 * vT0**3)
+
+            nHT = prefactor * 4.0_dp*pi *integrate(v(i0:N), integrand(i0:N))
 
         else
             nHT = 0.0_dp
