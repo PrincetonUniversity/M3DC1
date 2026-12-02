@@ -50,6 +50,7 @@ endif
 
     call nvtx_push('wall distance element computation')
     call blas_serial_begin()
+    call nvtx_push('OpenMP wall / calc_wall_dist')
 !$omp parallel do num_threads(get_wall_threads()) schedule(static) default(shared) &
 !$omp private(itri,mat_dofs)
     do itri=1, numelms
@@ -61,6 +62,7 @@ endif
        element_mats(:,:,itri) = mat_dofs
     end do
 !$omp end parallel do
+    call nvtx_pop()
     call blas_serial_end(get_wall_threads())
     call nvtx_pop()
 

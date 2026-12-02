@@ -242,6 +242,7 @@ end subroutine apply_bc
      iend = min(numelms,ibegin+batch_elements-1)
      call nvtx_push('newvar element computation')
      call blas_serial_begin()
+     call nvtx_push('OpenMP newvar / create_newvar_matrix')
 !$omp parallel do num_threads(get_init_threads()) schedule(static) default(shared) &
 !$omp private(itri,temp)
      do itri=ibegin,iend
@@ -302,6 +303,7 @@ end subroutine apply_bc
      element_mats(:,:,:,:,itri-ibegin+1) = temp(:,:,1:isize,1:isize)
      end do
 !$omp end parallel do
+     call nvtx_pop()
      call blas_serial_end()
      call nvtx_pop()
 

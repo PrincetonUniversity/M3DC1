@@ -1600,7 +1600,7 @@ subroutine define_transport_coefficients()
   integer :: policy_status, validate_status
   real :: resistivity_diff_local, resistivity_diff_max, resistivity_scale_local, resistivity_scale_max
   real :: source_diff_local, source_diff_max, source_scale_local, source_scale_max
-  logical :: parallel_transport, parallel_resistivity, parallel_sources
+  logical :: parallel_transport, parallel_resistivity, parallel_sources, field_local_transport
 
   logical, save :: first_time = .true.
   logical :: solve_sigma, solve_kappa, solve_kappar, solve_visc, solve_resistivity, &
@@ -1722,20 +1722,15 @@ subroutine define_transport_coefficients()
 
   ! Profile-backed resistivity models initialize a shared spline; retain
   ! the serial path for those and for unaudited optional source models.
-  parallel_transport = resistivity_model_thread_safe(iresfunc) .and. ivisfunc.eq.0 .and. &
-       ikappafunc.eq.0 .and. ikapparfunc.eq.0 .and. idenmfunc.eq.0 .and. &
-       ibootstrap.eq.0 .and. ipellet.eq.0 .and. ipforce.eq.0 .and. &
-       icd_source.eq.0 .and. .not.density_source .and. &
-       .not.rad_source .and. &
-       ((.not.momentum_source .and. .not.heat_source) .or. &
-       (iread_heatsource.eq.0 .and. iheat_sink.eq.0))
-  ! Source functions may initialize shared state.  Compute the resistivity
-  ! alone in parallel, then evaluate the sources and insert vectors serially.
-  parallel_resistivity = .not.parallel_transport .and. get_init_threads().gt.1 .and. &
-       resistivity_model_thread_safe(iresfunc) .and. ivisfunc.eq.0 .and. &
+  field_local_transport = resistivity_model_thread_safe(iresfunc) .and. ivisfunc.eq.0 .and. &
        ikappafunc.eq.0 .and. ikapparfunc.eq.0 .and. idenmfunc.eq.0 .and. &
        ibootstrap.eq.0 .and. ipellet.eq.0 .and. ipforce.eq.0 .and. &
        icd_source.eq.0 .and. .not.density_source .and. .not.rad_source
+  parallel_transport = field_local_transport .and. &
+       ((.not.momentum_source .and. .not.heat_source) .or. &
+       (iread_heatsource.eq.0 .and. iheat_sink.eq.0))
+  ! Unsupported sources retain serial evaluation and insertion.
+  parallel_resistivity = field_local_transport .and. .not.parallel_transport .and. get_init_threads().gt.1
   ! Gaussian heating and analytic neutral-beam momentum are field-local.
   ! Profile-backed heating and the heat sink retain their serial path.
   parallel_sources = parallel_resistivity .and. iread_heatsource.eq.0 .and. iheat_sink.eq.0
@@ -1755,6 +1750,7 @@ subroutine define_transport_coefficients()
      endif
      call nvtx_push('transport element computation')
      call blas_serial_begin()
+     call nvtx_push('OpenMP transport coefficients')
 !$omp parallel do num_threads(get_init_threads()) schedule(static) default(shared) &
 !$omp private(itri,izone_index,izone)
      do itri=1,numelms
@@ -1771,6 +1767,7 @@ subroutine define_transport_coefficients()
         if(heat_source) element_dofs(:,7,itri) = q_func(izone)
      enddo
 !$omp end parallel do
+     call nvtx_pop()
      call blas_serial_end()
      call nvtx_pop()
      call get_environment_variable('M3DC1_VALIDATE_RESISTIVITY_OMP',validate_setting,status=validate_status)
@@ -1858,6 +1855,7 @@ subroutine define_transport_coefficients()
      endif
      call nvtx_push('resistivity element computation')
      call blas_serial_begin()
+     call nvtx_push('OpenMP resistivity coefficients')
 !$omp parallel do num_threads(get_init_threads()) schedule(static) default(shared) &
 !$omp private(itri,izone_index,izone)
      do itri=1,numelms
@@ -1872,6 +1870,7 @@ subroutine define_transport_coefficients()
         endif
      enddo
 !$omp end parallel do
+     call nvtx_pop()
      call blas_serial_end()
      call nvtx_pop()
      call get_environment_variable('M3DC1_VALIDATE_RESISTIVITY_OMP',validate_setting,status=validate_status)

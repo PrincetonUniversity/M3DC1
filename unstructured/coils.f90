@@ -197,6 +197,7 @@ contains
 
    call nvtx_push('coil element computation')
    call blas_serial_begin()
+   call nvtx_push('OpenMP coils / field_from_coils')
 !$omp parallel num_threads(get_init_threads()) default(shared) private(itri,k,dofs,g,local_ierr)
 #ifdef _OPENMP
 !$omp master
@@ -228,6 +229,7 @@ contains
 !$omp end do
    deallocate(g)
 !$omp end parallel
+   call nvtx_pop()
    call blas_serial_end()
    call nvtx_pop()
 
@@ -262,6 +264,7 @@ contains
 
 !============================================================
 subroutine gvect(r,z,npt,xi,zi,n,g,nmult,ierr)
+  use nvtx_ranges, only: nvtx_push, nvtx_pop
   ! calculates derivatives wrt first argument
   use math
   use m3dc1_thread_config, only: blas_serial_begin, blas_serial_end, in_parallel_region
@@ -303,6 +306,7 @@ subroutine gvect(r,z,npt,xi,zi,n,g,nmult,ierr)
      parallel_coils = n.gt.1
      if(in_parallel_region()) parallel_coils = .false.
      call blas_serial_begin()
+     call nvtx_push('OpenMP coils / gvect')
 !$omp parallel do if(parallel_coils) default(shared) &
 !$omp private(i,rpxi,rxi,zmzi,rksq,rk,sqrxi,x,ce,ck,term1,term2)
      do i=1,n
@@ -338,6 +342,7 @@ subroutine gvect(r,z,npt,xi,zi,n,g,nmult,ierr)
              (term2)+rksq/(2.*r*x)*(2.*ce/x-ck)*term2)
      end do
 !$omp end parallel do
+     call nvtx_pop()
      call blas_serial_end()
      return
   endif

@@ -148,6 +148,7 @@ contains
       iend = min(numelms,ibegin+batch_size-1)
       if(myrank.eq.0 .and. itimer.eq.1) wall_start = vmec_wall_time()
       call nvtx_push('VMEC element computation')
+      call nvtx_push('OpenMP init_vmec / vmec_init')
 !$omp parallel do if(get_init_threads().gt.1) num_threads(get_init_threads()) &
 !$omp schedule(dynamic,1) default(shared) private(itri,islot)
       do itri=ibegin,iend
@@ -155,6 +156,7 @@ contains
         call vmec_compute_element(itri,get_init_threads().gt.1,element_values(islot))
       enddo
 !$omp end parallel do
+      call nvtx_pop()
       call nvtx_pop()
       if(myrank.eq.0 .and. itimer.eq.1) then
         compute_wall = compute_wall + vmec_wall_time()-wall_start

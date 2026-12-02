@@ -828,7 +828,6 @@ end subroutine find_lcfs
 ! ======================================================================
 subroutine derived_quantities(ilin)
   use basic
-  use m3dc1_omp, only: scalar_force_serial_override
   use nvtx_ranges
   use arrays
   use newvar_mod
@@ -843,9 +842,7 @@ subroutine derived_quantities(ilin)
 
   type(field_type) :: psi_temp, te_temp
   integer, intent(in) :: ilin    ! 0 for equilibrium fields, 1 for perturbed
-  integer :: ier, scalar_validate_status, scalar_index
-  character(len=16) :: scalar_validate_setting
-  double precision :: scalar_serial(82), scalar_parallel(82), scalar_max_abs, scalar_max_rel, scalar_scale
+  integer :: ier
   real :: tstart, tend
 
   vectype :: temp
@@ -988,29 +985,7 @@ endif
      if(myrank.eq.0 .and. iprint.ge.2) print *, "  scalars"
      if(myrank.eq.0 .and. itimer.eq.1) call second(tstart)
      call nvtx_push('derived scalar diagnostics')
-     call get_environment_variable('M3DC1_VALIDATE_SCALAR_OMP',scalar_validate_setting,status=scalar_validate_status)
-     if(scalar_validate_status.eq.0 .and. trim(scalar_validate_setting).eq.'1') then
-        scalar_force_serial_override = .true.
-        call calculate_scalars
-        call snapshot_scalar_diagnostics(scalar_serial)
-        scalar_force_serial_override = .false.
-        call calculate_scalars
-        call snapshot_scalar_diagnostics(scalar_parallel)
-        if(myrank.eq.0) then
-           scalar_max_abs = 0.
-           scalar_max_rel = 0.
-           do scalar_index=1,82
-              scalar_scale = max(abs(scalar_serial(scalar_index)),abs(scalar_parallel(scalar_index)))
-              scalar_max_abs = max(scalar_max_abs,abs(scalar_serial(scalar_index)-scalar_parallel(scalar_index)))
-              if(scalar_scale.gt.1.e-12) scalar_max_rel = max(scalar_max_rel, &
-                   abs(scalar_serial(scalar_index)-scalar_parallel(scalar_index))/scalar_scale)
-              print *, 'SCALAR_OMP_COMPARE', scalar_index, scalar_serial(scalar_index), scalar_parallel(scalar_index)
-           enddo
-           print *, 'SCALAR_OMP_COMPARE_MAX', scalar_max_abs, scalar_max_rel
-        endif
-     else
-        call calculate_scalars
-     endif
+     call calculate_scalars_with_validation()
      call nvtx_pop()
      if(myrank.eq.0 .and. itimer.eq.1) then
         call second(tend)

@@ -13,6 +13,7 @@ module geometry
 contains
 
   subroutine calc_geometry
+  use nvtx_ranges, only: nvtx_push, nvtx_pop
     use sparse
     use m3dc1_nint
     use boundary_conditions
@@ -72,6 +73,7 @@ contains
 #ifdef _OPENMP
         if(myrank.eq.0 .and. itimer.eq.1) wall_start = geometry_wall_time()
 #endif
+        call nvtx_push('OpenMP geometry / calc_geometry')
 !$omp parallel do num_threads(get_init_threads()) schedule(dynamic,1) default(shared) &
 !$omp private(itri,islot)
         do itri=ibegin,iend
@@ -80,6 +82,7 @@ contains
                zst_buffer(:,islot),mat_buffer(:,:,islot))
         enddo
 !$omp end parallel do
+        call nvtx_pop()
 #ifdef _OPENMP
         if(myrank.eq.0 .and. itimer.eq.1) then
           compute_wall = compute_wall + geometry_wall_time()-wall_start

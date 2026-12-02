@@ -173,6 +173,7 @@ subroutine init_perturbations
   ! Preserve its element order in that case.
   call nvtx_push('GS perturbation element computation')
   call blas_serial_begin()
+  call nvtx_push('OpenMP init_common / init_perturbations')
 !$omp parallel do if(eps.eq.0.) num_threads(get_init_threads()) schedule(static) default(shared) &
 !$omp private(itri,izone,imr,dofs)
   do itri=1,numelms
@@ -228,6 +229,7 @@ subroutine init_perturbations
      element_dofs(:,2,itri) = dofs
   end do
 !$omp end parallel do
+  call nvtx_pop()
   call blas_serial_end()
   call nvtx_pop()
   call nvtx_push('GS perturbation vector insertion')
@@ -256,6 +258,7 @@ subroutine init_perturbations
 end subroutine init_perturbations
 
 subroutine den_eq
+  use nvtx_ranges, only: nvtx_push, nvtx_pop
   use basic
   use m3dc1_omp
   use arrays
@@ -342,6 +345,7 @@ subroutine den_eq
         call define_fields(1,0,1,0)
      endif
      call blas_serial_begin()
+     call nvtx_push('OpenMP init_common / den_eq')
 !$omp parallel do num_threads(get_init_threads()) schedule(static) default(shared) &
 !$omp private(itri,dofs)
      do itri=1,numelms
@@ -358,6 +362,7 @@ subroutine den_eq
         element_dofs(:,itri) = dofs
      end do
 !$omp end parallel do
+     call nvtx_pop()
      call blas_serial_end()
      do itri=1,numelms
         call vector_insert_block(den_vec%vec,itri,1,element_dofs(:,itri),VEC_ADD)
@@ -766,6 +771,7 @@ subroutine nre_eq
   endif
   call nvtx_push('initial RE equilibrium element computation')
   call blas_serial_begin()
+  call nvtx_push('OpenMP init_common / nre_eq')
 !$omp parallel do num_threads(get_init_threads()) schedule(static) default(shared) &
 !$omp private(itri,dofs)
   do itri=1,numelms
@@ -791,6 +797,7 @@ subroutine nre_eq
           element_axis_value(itri) = real(sum(ps079(:,OP_GS))*sum(bz079(:,OP_1)))
   end do
 !$omp end parallel do
+  call nvtx_pop()
   call blas_serial_end()
   call nvtx_pop()
   call nvtx_push('initial RE equilibrium vector insertion')
@@ -849,6 +856,7 @@ subroutine nre_per
   endif
   call nvtx_push('initial RE perturbation element computation')
   call blas_serial_begin()
+  call nvtx_push('OpenMP init_common / nre_per')
 !$omp parallel do num_threads(get_init_threads()) schedule(static) default(shared) &
 !$omp private(itri,dofs)
   do itri=1,numelms
@@ -865,6 +873,7 @@ subroutine nre_per
      element_dofs(:,itri) = dofs
   end do
 !$omp end parallel do
+  call nvtx_pop()
   call blas_serial_end()
   call nvtx_pop()
   call nvtx_push('initial RE perturbation vector insertion')

@@ -395,88 +395,7 @@ contains
 
     ! Allreduce energy terms
     if(maxrank .gt. 1) then
-       temp(1) = ekinp
-       temp(2) = emagp
-       temp(3) = ekinpd
-       temp(4) = emagpd      
-       temp(5) = ekint
-       temp(6) = emagt
-       temp(7) = ekintd
-       temp(8) = emagtd
-       temp(9) = ekinph
-       temp(10) = ekinth
-       temp(11) = emagph
-       temp(12) = emagth
-       temp(13) = ekin3
-       temp(14) = ekin3d
-       temp(15) = ekin3h
-       temp(16) = emag3
-       temp(17) = emag3d
-       temp(18) = emag3h
-       temp(19) = efluxp
-       temp(20) = efluxk
-       temp(21) = efluxs
-       temp(22) = efluxt
-       temp(23) = epotg
-       temp(24) = area
-       temp(25) = totcur
-       temp(26) = totden
-       temp(27) = tflux
-       temp(28) = tmom
-       temp(29) = tvor
-       temp(30) = parea
-       temp(31) = pcur
-       temp(32) = pflux
-       temp(33) = pden
-       temp(34) = pmom
-       temp(35) = pvol
-       temp(36) = nfluxd
-       temp(37) = nfluxv
-       temp(38) = nsource
-       temp(39) = tau_em
-       temp(40) = tau_sol
-       temp(41) = tau_com
-       temp(42) = tau_visc
-       temp(43) = tau_gyro
-       temp(44) = tau_parvisc
-       temp(45) = bwb2
-       temp(46) = volume
-       temp(47) = xray_signal
-       temp(48) = wallcur
-       temp(49) = totrad         
-       temp(50) = linerad        
-       temp(51) = bremrad        
-       temp(52) = ionrad         
-       temp(53) = reckrad        
-       temp(54) = recprad        
-       temp(55) = totre          
-       temp(56) = m_iz           
-       temp(57) = wall_force_n0_x
-       temp(58) = wall_force_n0_y
-       temp(59) = wall_force_n0_z
-       temp(60) = wall_force_n1_x
-       temp(61) = wall_force_n1_y
-       temp(62) = wall_force_n1_z
-       temp(63) = totne          
-       temp(64) = w_pe           
-       temp(65) = pcur_co        
-       temp(66) = pcur_sn        
-       temp(67) = m_iz_co        
-       temp(68) = m_iz_sn        
-       temp(69) = w_m
-       temp(70) = w_p
-       temp(71) = wall_force_n0_x_halo
-       temp(72) = wall_force_n0_z_halo
-       temp(73) = helicity
-       temp(74) = pinj
-       temp(75) = totkprad
-       temp(76) = totkprad0
-       temp(77) = emagpc
-       temp(78) = emagtc
-       temp(79) = emagpv
-       temp(80) = emagtv
-       temp(81) = jbs
-       temp(82) = volpd
+       call snapshot_scalar_diagnostics(temp)
 
        !checked that this should be MPI_DOUBLE_PRECISION
        call mpi_allreduce(temp, temp2, num_scalars, MPI_DOUBLE_PRECISION,  &
@@ -927,6 +846,7 @@ subroutine calculate_scalars()
   endif
   call nvtx_push('scalar element integration')
   call blas_serial_begin()
+  call nvtx_push('OpenMP diagnostics / calculate_scalars')
 !$omp parallel do if(parallel_scalars) num_threads(get_init_threads()) schedule(static) default(shared) &
 !$omp private(itri,mr,co,sn,is_edge,n,iedge,idim,izone,izonedim,izone_ind,i,j,ip,t0) &
 !$omp reduction(+:ekinp,ekinpd,ekinph,ekint,ekintd,ekinth,ekin3,ekin3d,ekin3h,wallcur) &
@@ -1248,6 +1168,7 @@ subroutine calculate_scalars()
      endif
   end do
 !$omp end parallel do
+  call nvtx_pop()
   if(parallel_scalars) then
      call nvtx_push('scalar ordered boundary pass')
      do itri=1,numelms
@@ -1400,6 +1321,39 @@ subroutine calculate_scalars()
   endif
 
 end subroutine calculate_scalars
+
+subroutine calculate_scalars_with_validation()
+  use basic, only: myrank
+  use m3dc1_omp, only: scalar_force_serial_override
+  implicit none
+  integer :: scalar_validate_status, scalar_index
+  character(len=16) :: scalar_validate_setting
+  double precision :: scalar_serial(82), scalar_parallel(82), scalar_max_abs, scalar_max_rel, scalar_scale
+     call get_environment_variable('M3DC1_VALIDATE_SCALAR_OMP',scalar_validate_setting,status=scalar_validate_status)
+     if(scalar_validate_status.eq.0 .and. trim(scalar_validate_setting).eq.'1') then
+        scalar_force_serial_override = .true.
+        call calculate_scalars
+        call snapshot_scalar_diagnostics(scalar_serial)
+        scalar_force_serial_override = .false.
+        call calculate_scalars
+        call snapshot_scalar_diagnostics(scalar_parallel)
+        if(myrank.eq.0) then
+           scalar_max_abs = 0.
+           scalar_max_rel = 0.
+           do scalar_index=1,82
+              scalar_scale = max(abs(scalar_serial(scalar_index)),abs(scalar_parallel(scalar_index)))
+              scalar_max_abs = max(scalar_max_abs,abs(scalar_serial(scalar_index)-scalar_parallel(scalar_index)))
+              if(scalar_scale.gt.1.e-12) scalar_max_rel = max(scalar_max_rel, &
+                   abs(scalar_serial(scalar_index)-scalar_parallel(scalar_index))/scalar_scale)
+              print *, 'SCALAR_OMP_COMPARE', scalar_index, scalar_serial(scalar_index), scalar_parallel(scalar_index)
+           enddo
+           print *, 'SCALAR_OMP_COMPARE_MAX', scalar_max_abs, scalar_max_rel
+        endif
+     else
+        call calculate_scalars
+     endif
+end subroutine calculate_scalars_with_validation
+
 
 
 subroutine calculate_Lor_vol()
@@ -2563,6 +2517,25 @@ end function bremsstrahlung
 ! Remaining O(NMAX) work: 6*(NMAX+1) m3dc1_field_sum_plane collectives
 ! and eval_ops calls per element.
 !======================================================================
+! Insert each element in the original order; adjacent elements share DOFs.
+subroutine insert_harmonic_components(first, last, components, x, y, z)
+  use field, only: field_type
+  use vector_mod, only: vector_insert_block, VEC_ADD
+  use element, only: dofs_per_element
+  implicit none
+  integer, intent(in) :: first, last
+  vectype, intent(in) :: components(dofs_per_element,3,*)
+  type(field_type), intent(inout) :: x, y, z
+  integer :: itri, islot
+
+  do itri=first,last
+     islot = itri-first+1
+     call vector_insert_block(x%vec,itri,1,components(:,1,islot),VEC_ADD)
+     call vector_insert_block(y%vec,itri,1,components(:,2,islot),VEC_ADD)
+     call vector_insert_block(z%vec,itri,1,components(:,3,islot),VEC_ADD)
+  enddo
+end subroutine insert_harmonic_components
+
 subroutine calculate_ke()
 #ifdef USE3D
   use basic
@@ -2664,6 +2637,7 @@ subroutine calculate_ke()
   do ibegin=1,numelms,component_batch_size
      iend = min(numelms,ibegin+component_batch_size-1)
      call nvtx_push('kinetic harmonic component compute')
+     call nvtx_push('OpenMP kinetic harmonic components')
 !$omp parallel do if(get_init_threads().gt.1) num_threads(get_init_threads()) schedule(static) default(shared) &
 !$omp private(itri,islot)
      do itri=ibegin,iend
@@ -2677,6 +2651,7 @@ subroutine calculate_ke()
         component_dofs(:,3,islot) = intx3(mu79(:,:,OP_1),vzt79(:,OP_1),r_79)
      enddo
 !$omp end parallel do
+     call nvtx_pop()
      call nvtx_pop()
      if(component_validate_status.eq.0 .and. trim(component_validate_setting).eq.'1') then
         do itri=ibegin,iend
@@ -2697,12 +2672,7 @@ subroutine calculate_ke()
         enddo
      endif
      call nvtx_push('kinetic harmonic component insertion')
-     do itri=ibegin,iend
-        islot = itri-ibegin+1
-        call vector_insert_block(vx_field%vec,itri,1,component_dofs(:,1,islot),VEC_ADD)
-        call vector_insert_block(vy_field%vec,itri,1,component_dofs(:,2,islot),VEC_ADD)
-        call vector_insert_block(vp_field%vec,itri,1,component_dofs(:,3,islot),VEC_ADD)
-     enddo
+     call insert_harmonic_components(ibegin,iend,component_dofs,vx_field,vy_field,vp_field)
      call nvtx_pop()
   enddo
   call blas_serial_end()
@@ -2818,6 +2788,7 @@ subroutine calculate_ke()
      call define_fields(1,0,1,0)
   endif
   call blas_serial_begin()
+  call nvtx_push('OpenMP kinetic harmonic integration')
 !$omp parallel do num_threads(get_init_threads()) schedule(static) default(shared) &
 !$omp private(itri,N,izone,izonedim,izone_ind) reduction(+:ke_arr)
   do itri=1,numelms
@@ -2883,6 +2854,7 @@ subroutine calculate_ke()
   end do
 
 !$omp end parallel do
+  call nvtx_pop()
   call blas_serial_end()
 
   call nvtx_pop()
@@ -3056,6 +3028,7 @@ subroutine calculate_bh()
   do ibegin=1,numelms,component_batch_size
      iend = min(numelms,ibegin+component_batch_size-1)
      call nvtx_push('magnetic harmonic component compute')
+     call nvtx_push('OpenMP magnetic harmonic components')
 !$omp parallel do if(get_init_threads().gt.1) num_threads(get_init_threads()) schedule(static) default(shared) &
 !$omp private(itri,islot)
      do itri=ibegin,iend
@@ -3069,6 +3042,7 @@ subroutine calculate_bh()
         component_dofs(:,3,islot) = intx3(mu79(:,:,OP_1),bzt79(:,OP_1),ri_79)
      enddo
 !$omp end parallel do
+     call nvtx_pop()
      call nvtx_pop()
      if(component_validate_status.eq.0 .and. trim(component_validate_setting).eq.'1') then
         do itri=ibegin,iend
@@ -3089,12 +3063,7 @@ subroutine calculate_bh()
         enddo
      endif
      call nvtx_push('magnetic harmonic component insertion')
-     do itri=ibegin,iend
-        islot = itri-ibegin+1
-        call vector_insert_block(bx_field%vec,itri,1,component_dofs(:,1,islot),VEC_ADD)
-        call vector_insert_block(by_field%vec,itri,1,component_dofs(:,2,islot),VEC_ADD)
-        call vector_insert_block(bp_field%vec,itri,1,component_dofs(:,3,islot),VEC_ADD)
-     enddo
+     call insert_harmonic_components(ibegin,iend,component_dofs,bx_field,by_field,bp_field)
      call nvtx_pop()
   enddo
   call blas_serial_end()
@@ -3218,6 +3187,7 @@ subroutine calculate_bh()
      call define_fields(1,0,1,0)
   endif
   call blas_serial_begin()
+  call nvtx_push('OpenMP magnetic harmonic integration')
 !$omp parallel do num_threads(get_init_threads()) schedule(static) default(shared) &
 !$omp private(itri,N,izone,izonedim,izone_ind) reduction(+:bh_arr)
   do itri=1,numelms
@@ -3278,6 +3248,7 @@ subroutine calculate_bh()
   end do
 
 !$omp end parallel do
+  call nvtx_pop()
   call blas_serial_end()
 
   call nvtx_pop()
