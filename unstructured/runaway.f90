@@ -260,6 +260,7 @@ contains
             f,dt_si,tmp,nretmp,Dens1,sd,sa,nra,gamma,tau
     real :: sbeta, scomp ! RiD: Terms for Tritium and Compton sources
     real :: sht ! RiD: Hot-tail source term
+    real :: temin_ht_ev ! RiD: eta_te_offset [eV], min. temp. for HT seed
     integer, intent(in) :: mr
     integer :: l, nl
     
@@ -279,6 +280,7 @@ contains
 	scomp = 0. ! Gamma Compton source
     sht = 0. ! RiD: Hot-tail source
     nht_new = nht
+    temin_ht_ev = eta_te_offset*(p0_norm/n0_norm)/1.6022e-12 ! RiD: eta_te_offset in eV
 
 
     dt_si = dt * t0_norm
@@ -480,7 +482,7 @@ contains
               ! RiD: Hot tail calculation
 			  if (iHT.eq.1) then
                   sht = get_HT_rate(n0_ht, Temp, t_ht, T0_ht, abs(re_epar), &
-                                     nht, dt_si, nht_new)
+                                     nht, dt_si, temin_ht_ev, nht_new)
               
 				  if (abs(nht_new*cre*ec*va) .gt. 0.1*abs(ri*bz)) then ! RiD: Capping the HT current to 10% of plasma current
 						  nht_new = max(0.1*abs(ri*bz)/(cre*ec*va), nht) ! never below nht, so sht >= 0
@@ -500,7 +502,7 @@ contains
               ! RiD: Hot-tail runaway source (Smith-Verwichte-type model)
               if (iHT.eq.1) then
                   sht = get_HT_rate(n0_ht, Temp, t_ht, T0_ht, abs(re_epar), &
-                                     nht, dt_si, nht_new)
+                                     nht, dt_si, temin_ht_ev, nht_new)
 
                   ! RiD: Cap the hot-tail current density (nht_new
                   ! converted to the same units as nre/re_j79) at 10%
