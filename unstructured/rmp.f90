@@ -199,7 +199,7 @@ subroutine update_remc_circuit
 
   ! RiD: fractional rate of change, converted to code-normalized time units
   if(i_remc_circ.ne.0.) then
-     demf_target = (didt/i_remc_circ) * t0_norm * ramp_frac !ramp_fac accounts for temporal smoothing of REMC EMF
+     demf_target = (didt/(i_remc_circ)) * t0_norm * ramp_frac !ramp_fac accounts for temporal smoothing of REMC EMF
   else
      demf_target = 0.
   end if

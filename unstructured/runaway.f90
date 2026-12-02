@@ -138,15 +138,11 @@ contains
     nht_new_field = 0.
     t_ht0 = 0.
 
-    ! read_HT_slice is called from newpar.f90 after the restart file is read,
-    ! since C1.h5 is not yet open here
   end subroutine runaway_init
 
   ! RiD: Read the reference temperature/density profile, and the
   ! simulation time at which it was written, from time slice iHT_slice
-  ! of the currently open C1.h5 file. This requires that the run be
-  ! restarted from a file that already contains that slice (i.e.
-  ! iHT_slice must be <= the number of time slices already written).
+  ! of the currently open C1.h5 file.
   subroutine read_HT_slice()
     use basic
     use hdf5
@@ -197,9 +193,7 @@ contains
 
   end subroutine read_HT_slice
 
-  ! RiD: Read a single field's raw coefficients from the given HDF5
-  ! fields group into f. Assumes the same mesh/plane decomposition as
-  ! the currently running calculation (no restart plane transform).
+  ! RiD: reads a field from a given HDF5 file
   subroutine read_HT_field(group_id, name, f, nelms, error)
     use hdf5
     use field
@@ -271,7 +265,7 @@ contains
     
     ! RiD: Additional variables for partially screened Dreicer term
     real :: ZImp, ZmaxImp
-    real :: nn_max_dreicer_eff ! blend of nn_max_dreicer_prev -> nn_max_dreicer, tanh-smoothed over 10 timesteps post-restart
+    real :: nn_max_dreicer_eff !
     ! RiD: Additional variables for partially screened avalnching model
     real :: Zval(2), Z0high(2), Z0low(2), Z0val(2), nj(2)
     real :: ne_free, Ech, Estar, lnAc, Ylow, Yhigh, weight , ntot, Zeff_val
