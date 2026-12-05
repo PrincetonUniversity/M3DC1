@@ -1,16 +1,30 @@
 find_package(PkgConfig REQUIRED QUIET)
+
+set(_petsc_dir "$ENV{PETSC_DIR}")
+set(_petsc_arch "$ENV{PETSC_ARCH}")
 if(DEFINED PETSC_DIR)
-  if(DEFINED PETSC_ARCH)
-    set(ENV{PKG_CONFIG_PATH} "${PETSC_DIR}/${PETSC_ARCH}/lib/pkgconfig:$ENV{PKG_CONFIG_PATH}")
-  else()
-    set(ENV{PKG_CONFIG_PATH} "${PETSC_DIR}/lib/pkgconfig:$ENV{PKG_CONFIG_PATH}")
+  set(_petsc_dir "${PETSC_DIR}")
+endif()
+if(DEFINED PETSC_ARCH)
+  set(_petsc_arch "${PETSC_ARCH}")
+endif()
+if(_petsc_dir)
+  set(_petsc_prefix "${_petsc_dir}")
+  if(_petsc_arch)
+    string(APPEND _petsc_prefix "/${_petsc_arch}")
   endif()
+  set(_petsc_saved_pkg_config_path "$ENV{PKG_CONFIG_PATH}")
+  set(ENV{PKG_CONFIG_PATH}
+    "${_petsc_prefix}/lib/pkgconfig:${_petsc_prefix}/lib64/pkgconfig:${_petsc_saved_pkg_config_path}")
 endif()
 
 # we give an internal name _petsc
 # so we can fill up the PETSC_VARIABLE based
 # on static or not
 pkg_check_modules(_petsc PETSc QUIET)
+if(_petsc_dir)
+  set(ENV{PKG_CONFIG_PATH} "${_petsc_saved_pkg_config_path}")
+endif()
 
 if(_petsc_FOUND AND _petsc_VERSION)
   set(PETSC_VERSION ${_petsc_VERSION})
