@@ -3,7 +3,7 @@
 https://researchcomputing.princeton.edu/systems/stellarai
 
 2. login
-ssh jinchen@sai-amd.princeton.edu
+ssh your_user_name@sai-amd.princeton.edu
 
 3. setup & compile
 cd Your_M3DC1_Code_Dir

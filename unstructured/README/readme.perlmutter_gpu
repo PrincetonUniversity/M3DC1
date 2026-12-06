@@ -42,6 +42,8 @@
 
 6. options_bjacobi for 3D
 
+   (to use cudss on gpu nodes, see section 9)
+
         -pc_type bjacobi
         -pc_bjacobi_blocks 4
         -sub_pc_type lu
@@ -76,7 +78,7 @@
 7. run job
 
 7.1 interactive mode
-  salloc -A mp288 -C gpu -n 48 -t 00:30:00
+  salloc -A mp288_g -C gpu -n 48 -t 00:30:00
   export SLURM_CPU_BIND="cores"
   srun ... (see 7.2)
 
@@ -84,7 +86,7 @@
    sample slurm script "batchjob.perlmutter_gpu_gcc"
 
    #!/bin/bash
-   #SBATCH -A mp288
+   #SBATCH -A mp288_g
    #SBATCH -p debug
    #SBATCH -C gpu
    #SBATCH -n 48
@@ -103,7 +105,7 @@
    doc: https://docs.nersc.gov/systems/perlmutter/running-jobs/
 
    #!/bin/bash
-   #SBATCH -A mp288
+   #SBATCH -A mp288_g
    #SBATCH -p debug
    #SBATCH -C gpu
    #SBATCH -n 48
@@ -128,7 +130,7 @@
    doc: https://docs.nersc.gov/systems/perlmutter/running-jobs/
 
    #!/bin/bash
-   #SBATCH -A mp288
+   #SBATCH -A mp288_g
    #SBATCH -p debug
    #SBATCH -C gpu
    #SBATCH -n 256
@@ -154,5 +156,66 @@
    cd ../../regtest/
    ./run $M3DC1_ARCH
    ./check $M3DC1_ARCH
+
+9. run with m3dc1+cudss
+   Follow the instruction in m3d-c1_preconditioner_standalone/README.md to install the library.
+   Then compile M3DC1 as used to be.
+
+   sample batch job scripts:
+
+   run m3dc1 with one plane distributed on 
+
+   single mpi rank single gpu mode (3D=1) ; single mpi rank multi gpu mode (2D=1)
+	   regtest/*/base/batchjob.perlmutter_gpu_gcc
+
+   pay attention to the following commandline options:
+
+   code built with 2D=1, add
+   -cudsssolve_mg 1
+
+   code built with 3D=1 ,add
+   -cudsssolve 1 \
+
+   their present are important to connect to cudss.
+
+10. petsc + cudss
+   Installation and Build
+   10.1. Install the standalone cudss interface
+
+      Follow the installation instructions provided in:
+
+      m3d-c1_preconditioner_standalone/README.md
+
+      Complete the installation and verify that the preconditioner library has been built successfully.
+
+      Then build the preconditioner as a static library to be linked with M3DC1:
+
+      mkdir build
+      cd build
+      sh ../perlmutter.sh
+      make
+
+      After a successful build, the library will be generated at:
+      $M3DC1_CODE_DIR/m3d-c1_preconditioner_standalone/build/libm3dc1_cudss.a
+
+   10.2 Install the cudss interface with m3dc1_scorec library
+
+      be sure to add 
+
+      -DENABLE_CUDSS=ON
+
+      for code linked to 3D=1
+
+      and 
+
+      -DENABLE_CUDSS_MG=ON
+
+     for code linked to 2D=1
+
+   10.3. Compile M3DC1
+
+      After installing the cudss interface library, compile M3DC1 using the standard M3DC1 build procedure.
+
+      No special compilation procedure is required beyond the normal M3DC1 build process.
 
 

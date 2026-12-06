@@ -30,7 +30,7 @@ message(STATUS "Configuring to build on: ${HOST}")
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/cmake"
                               "${CMAKE_CURRENT_LIST_DIR}/m3dc1_scorec/cmake")
-find_package(PETSc REQUIRED)
+find_package(PETSc MODULE REQUIRED)
 
 # Automatically set exe linker flags from PETSc pkg-config data.
 # Construct -L<dir> flags from PETSC_LIBRARY_DIRS.
@@ -41,6 +41,13 @@ endif()
 # Append PETSc's extra LDFLAGS (which include rpath from pkg-config).
 if(PETSC_LDFLAGS_OTHER)
   set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} ${PETSC_LDFLAGS_OTHER}")
+endif()
+
+option(ENABLE_CUDSS "Enable the cuDSS block-Jacobi solver" OFF)
+option(ENABLE_CUDSS_MG "Enable the single-process multi-GPU cuDSS solver" OFF)
+if(ENABLE_CUDSS OR ENABLE_CUDSS_MG)
+  enable_language(CUDA)
+  add_subdirectory(m3d-c1_preconditioner_standalone)
 endif()
 
 add_subdirectory(m3dc1_scorec)

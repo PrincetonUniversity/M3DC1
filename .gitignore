@@ -55,3 +55,6 @@ doc/*
 !figures/*
 
 .DS_Store
+
+# cuDSS libraries
+m3d-c1_preconditioner_standalone/deps/cudss/lib

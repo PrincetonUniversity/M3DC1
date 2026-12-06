@@ -1,0 +1,21 @@
+
+1. doc
+https://researchcomputing.princeton.edu/systems/stellarai
+
+2. login
+ssh your_user_name@stellarai-vis2.princeton.edu
+
+3. setup & compile
+cd Your_M3DC1_Code_Dir
+setenv M3DC1_CODE_DIR `pwd`
+module use $M3DC1_CODE_DIR/unstructured/modules/stellarai
+module load m3dc1/devel_gpu
+cd unstructured
+make all ARCH=stellarai_gpu
+
+4. job scripts
+one-rank-one-plane (3D=1) or one-rank-multi-GPU (2D=1) modes:
+
+regtest/*/base/run_config_b.sbatch.stellarai_gpu
+
+

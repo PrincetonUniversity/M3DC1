@@ -19,12 +19,18 @@ env:
   SPACK_REF: releases/v1.2
   SPACK_PACKAGES_REF: releases/v2026.10
   SCOREC_SPACK_PACKAGES_REF: main
-  SPACK_ENV_DIR: .spack/scorec-spack-packages/environments/m3dc1
 
 jobs:
   build:
     name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
+    env:
+      SPACK_ENV_DIR: .spack/scorec-spack-packages/environments/${{ matrix.spack_environment || 'm3dc1' }}
+    container:
+      image: ${{ matrix.container }}
+    defaults:
+      run:
+        shell: bash
     strategy:
       fail-fast: false
       matrix:
@@ -45,9 +51,27 @@ jobs:
           spec: m3dc1+3d~complex+st
           exe: m3dc1_3d_st
           cmake: -DM3DC1_ENABLE_3D=ON -DM3DC1_ENABLE_COMPLEX=OFF -DM3DC1_ENABLE_ST=ON
+        - name: 3d-cudss
+          spack_environment: m3dc1-cuda
+          container: nvidia/cuda:12.6.3-devel-ubuntu24.04
+          spec: m3dc1@master+3d~complex~st+cudss+cudss_mg cuda_arch=80
+          exe: m3dc1_3d
+          cmake: >-
+            -DM3DC1_ENABLE_3D=ON -DENABLE_CUDSS=ON -DENABLE_CUDSS_MG=ON
+            -DCMAKE_CUDA_COMPILER=/usr/local/cuda/bin/nvcc -DCMAKE_CUDA_ARCHITECTURES=80
+            -DBUILD_TESTING=OFF
 
     steps:
+    - name: Install Spack prerequisites
+      if: ${{ matrix.container != '' }}
+      run: |
+        apt-get update
+        DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+          build-essential gfortran git python3 ca-certificates curl file patch \
+          unzip bzip2 xz-utils zstd
+
     - name: Install Fortran
+      if: ${{ matrix.container == '' }}
       run: |
         if ! command -v gfortran >/dev/null; then
           sudo apt-get update
@@ -91,6 +115,14 @@ jobs:
         spack mirror add --unsigned scorec-buildcache oci://ghcr.io/scorec/scorec-spack-buildcache
         # Same target setting as the scorec-spack-packages workflow.
         spack -e "$SPACK_ENV_DIR" config add "packages:all:require:'target=x86_64_v3'"
+        # Leave room to relocate binaries built with padded prefixes.
+        spack -e "$SPACK_ENV_DIR" config add "config:install_tree:padded_length:false"
+
+    - name: Register container CUDA toolkit
+      if: ${{ matrix.container != '' }}
+      run: |
+        export PATH="/usr/local/cuda/bin:$PATH"
+        spack -e "$SPACK_ENV_DIR" external find --not-buildable cuda
 
     - name: Concretize
       run: |
@@ -112,9 +144,9 @@ jobs:
         source build-env.sh
         cmake -S . -B build \
           -DCMAKE_BUILD_TYPE=Release \
-          -DCMAKE_C_COMPILER=mpicc \
-          -DCMAKE_CXX_COMPILER=mpicxx \
-          -DCMAKE_Fortran_COMPILER=mpifort \
+          -DCMAKE_C_COMPILER="$SPACK_CC" \
+          -DCMAKE_CXX_COMPILER="$SPACK_CXX" \
+          -DCMAKE_Fortran_COMPILER="$SPACK_FC" \
           -DM3DC1_REGTEST_NPROCS=4 \
           ${{ matrix.cmake }}
 
@@ -130,12 +162,18 @@ jobs:
                    m3dc1_scorec/check_smb m3dc1_scorec/show_meshcount; do
           test -x "build/$exe" || { echo "missing build/$exe"; exit 1; }
         done
-        source build-env.sh
-        ldd "build/unstructured/${{ matrix.exe }}" | grep -i "not found" && exit 1
+        if [ "${{ matrix.container == '' }}" = true ]; then
+          source build-env.sh
+          libraries="$(ldd "build/unstructured/${{ matrix.exe }}")"
+          if grep -Fi "not found" <<< "$libraries"; then
+            exit 1
+          fi
+        fi
         echo "built build/unstructured/${{ matrix.exe }}"
 
-    # The 3D regression tests ("long") need more memory than a runner has.
+    # CUDA uses a CPU runner. The long 3D regressions exceed the runner's memory.
     - name: Test
+      if: ${{ matrix.container == '' }}
       env:
         # MPI tests may launch more ranks than the runner has cores.
         OMPI_MCA_rmaps_base_oversubscribe: "1"
