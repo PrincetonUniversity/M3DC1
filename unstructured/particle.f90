@@ -352,14 +352,20 @@ subroutine particle_test
    endif
    nrmfac = nrmfac*kinetic_nrmfac_scale
    call update_particle_pressure(.true.)
-   if ((ntime.eq.0).and.(kinetic.eq.1).and.(kinetic_fast_ion.eq.1)) then
-      call add(p_field(0), p_f_par(0), -1./3.)
-      call add(p_field(0), p_f_perp(0), -2./3.)
+   ! Subtract kinetic equilibrium pressure only on a fresh initialization.
+   if ((irestart.eq.0).and.(ntime.eq.0).and.(kinetic.eq.1) &
+        .and.(kinetic_fast_ion.eq.1)) then
+      ! Smooth the marker pressure used for subtraction, leaving the
+      ! particle moments used in the kinetic evolution unchanged.
+      call subtract_marker_pressure(p_f_par(0), p_f_perp(0), &
+           smooth_par_subtract, smooth_par_subtract_parallel, 176)
    endif
-   if ((ntime.eq.0).and.(kinetic.eq.1).and.(particle_couple.ge.0) &
+   if ((irestart.eq.0).and.(ntime.eq.0).and.(kinetic.eq.1) &
+        .and.(particle_couple.ge.0) &
         .and.(kinetic_thermal_ion.eq.1)) then
-      call add(p_field(0), p_i_par(0), -1./3.)
-      call add(p_field(0), p_i_perp(0), -2./3.)
+      ! Both delta-f and full-f thermal ions always use the analytic
+      ! equilibrium pressure of the loaded Maxwellian.
+      call subtract_thermal_ion_pressure
    endif
 
    pe_field(0) = p_field(0)
@@ -370,6 +376,150 @@ subroutine particle_test
 
    call MPI_Barrier(MPI_COMM_WORLD, ierr)
 end subroutine particle_test
+
+!---------------------------------------------------------------------------
+! Subtract the analytic equilibrium pressure n_i*T_i of the thermal-ion
+! Maxwellian from the fluid equilibrium pressure p_field(0).
+! nfi_field and tfi_field are the density (normalized) and temperature (eV)
+! used to load the markers and to evaluate f0, whether they come from the
+! equilibrium data or from profile files.
+subroutine subtract_thermal_ion_pressure
+   use basic
+   use math
+   use arrays
+   use m3dc1_nint
+   implicit none
+
+   type(field_type) :: ion_pressure
+   vectype, dimension(MAX_PTS, OP_NUM) :: nfi_values, tfi_values
+   vectype, dimension(dofs_per_element) :: ion_pressure_rhs
+   real :: evfac
+   integer :: itri
+
+   ! eV -> normalized temperature (same conversion as calc_fitemp)
+   evfac = 1.6022e-12/(b0_norm**2/(4.*pi*n0_norm))
+
+   call create_field(ion_pressure)
+   ion_pressure = 0.
+   do itri = 1, local_elements()
+      call define_element_quadrature(itri, int_pts_main, int_pts_tor)
+      call define_fields(itri, 0, 1, 0)
+      call eval_ops(itri, nfi_field, nfi_values)
+      call eval_ops(itri, tfi_field, tfi_values)
+      ion_pressure_rhs = intx3(mu79(:,:,OP_1), nfi_values(:,OP_1), tfi_values(:,OP_1))
+      call vector_insert_block(ion_pressure%vec, itri, 1, ion_pressure_rhs, VEC_ADD)
+   enddo
+   call newvar_solve(ion_pressure%vec, mass_mat_lhs)
+
+   ! kinetic_nrmfac_scale rescales the marker density relative to nfi
+   call add(p_field(0), ion_pressure, -evfac*kinetic_nrmfac_scale(1))
+   call destroy_field(ion_pressure)
+
+   if(myrank.eq.0 .and. iprint.ge.1) &
+        print *, 'Kinetic thermal ions: subtracted analytic n_i*T_i from equilibrium pressure'
+end subroutine subtract_thermal_ion_pressure
+
+!---------------------------------------------------------------------------
+! Subtract the isotropic part (p_par + 2*p_perp)/3 of a marker-deposited
+! equilibrium pressure from the fluid equilibrium pressure p_field(0).
+! The marker pressure is first smoothed by solving, in weak form,
+!   [1 + c_iso*(d_RR^2 + d_ZZ^2) - c_par*div(b b.grad)] p_s = p_marker
+! c_iso : isotropic hyper-smoothing coefficient (also removes the fine-scale
+!         radial noise, which the parallel term leaves untouched)
+! c_par : parallel smoothing coefficient (length^2).  Marker noise with
+!         parallel wavenumber k is reduced by 1/(1 + c_par*k^2), so
+!         c_par >> (q*R)^2 removes all variation within a flux surface and
+!         leaves the flux-surface average.
+! imat  : matrix index used for the temporary smoothing matrix
+subroutine subtract_marker_pressure(p_par, p_perp, c_iso, c_par, imat)
+   use basic
+   use arrays
+   use m3dc1_nint
+   implicit none
+
+   type(field_type), intent(in) :: p_par, p_perp
+   real, intent(in) :: c_iso, c_par
+   integer, intent(in) :: imat
+
+   type(field_type) :: pressure_smoothed
+   type(matrix_type) :: smoothing_mat
+   vectype, dimension(dofs_per_element, dofs_per_element) :: tempxx
+   vectype, dimension(MAX_PTS, OP_NUM) :: p_par_values, p_perp_values
+   vectype, dimension(MAX_PTS) :: p_values, b_r, b_z, wpar
+#ifdef USE3D
+   vectype, dimension(MAX_PTS) :: b_p
+#endif
+   vectype, dimension(dofs_per_element) :: pressure_rhs
+   integer :: itri, ierr, ilin
+
+   if ((c_iso.le.0.).and.(c_par.le.0.)) then
+      call add(p_field(0), p_par, -1./3.)
+      call add(p_field(0), p_perp, -2./3.)
+      return
+   endif
+
+   ! use the equilibrium field alone when it is stored separately
+   ilin = 0
+   if (eqsubtract.eq.1) ilin = 1
+
+   call create_field(pressure_smoothed)
+   pressure_smoothed = 0.
+   call set_matrix_index(smoothing_mat, imat)
+   call create_mat(smoothing_mat, 1, 1, icomplex, 1)
+   do itri = 1, local_elements()
+      call define_element_quadrature(itri, int_pts_main, int_pts_tor)
+      call define_fields(itri, FIELD_PSI+FIELD_I+FIELD_B2I, 1, ilin)
+      call eval_ops(itri, p_par, p_par_values)
+      call eval_ops(itri, p_perp, p_perp_values)
+      p_values = p_par_values(:,OP_1)/3. + 2.*p_perp_values(:,OP_1)/3.
+      pressure_rhs = intx2(mu79(:,:,OP_1), p_values)
+      call vector_insert_block(pressure_smoothed%vec, itri, 1, pressure_rhs, VEC_ADD)
+
+      tempxx = intxx2(mu79(:,:,OP_1), nu79(:,:,OP_1))
+      if (c_iso.gt.0.) then
+         tempxx = tempxx + c_iso* &
+              (intxx2(mu79(:,:,OP_DRR), nu79(:,:,OP_DRR)) + &
+               intxx2(mu79(:,:,OP_DZZ), nu79(:,:,OP_DZZ)))
+#ifdef USE3D
+         tempxx = tempxx + c_iso* &
+              intxx3(mu79(:,:,OP_DPP), nu79(:,:,OP_DPP), ri4_79)
+#endif
+      endif
+      if (c_par.gt.0.) then
+         ! B.grad = b_r*d_R + b_z*d_Z + b_p*d_phi; weight c_par/B^2
+         b_r = -ri_79*pst79(:,OP_DZ)
+         b_z =  ri_79*pst79(:,OP_DR)
+#if defined(USE3D) || defined(USECOMPLEX)
+         b_r = b_r - bfpt79(:,OP_DR)
+         b_z = b_z - bfpt79(:,OP_DZ)
+#endif
+         wpar = c_par*b2i79(:,OP_1)
+         tempxx = tempxx &
+              + intxx5(mu79(:,:,OP_DR), nu79(:,:,OP_DR), b_r, b_r, wpar) &
+              + intxx5(mu79(:,:,OP_DR), nu79(:,:,OP_DZ), b_r, b_z, wpar) &
+              + intxx5(mu79(:,:,OP_DZ), nu79(:,:,OP_DR), b_z, b_r, wpar) &
+              + intxx5(mu79(:,:,OP_DZ), nu79(:,:,OP_DZ), b_z, b_z, wpar)
+#ifdef USE3D
+         ! the equilibrium pressure is axisymmetric in the 2D (real or
+         ! complex) versions, so the toroidal terms are needed only in 3D
+         b_p = ri2_79*bzt79(:,OP_1)
+         tempxx = tempxx &
+              + intxx5(mu79(:,:,OP_DR), nu79(:,:,OP_DP), b_r, b_p, wpar) &
+              + intxx5(mu79(:,:,OP_DZ), nu79(:,:,OP_DP), b_z, b_p, wpar) &
+              + intxx5(mu79(:,:,OP_DP), nu79(:,:,OP_DR), b_p, b_r, wpar) &
+              + intxx5(mu79(:,:,OP_DP), nu79(:,:,OP_DZ), b_p, b_z, wpar) &
+              + intxx5(mu79(:,:,OP_DP), nu79(:,:,OP_DP), b_p, b_p, wpar)
+#endif
+      endif
+      call insert_block(smoothing_mat, itri, 1, 1, tempxx, MAT_ADD)
+   enddo
+   call finalize(smoothing_mat)
+   call sum_shared(pressure_smoothed%vec)
+   call newsolve(smoothing_mat, pressure_smoothed%vec, ierr)
+   call add(p_field(0), pressure_smoothed, -1.)
+   call destroy_mat(smoothing_mat)
+   call destroy_field(pressure_smoothed)
+end subroutine subtract_marker_pressure
 
 !---------------------------------------------------------------------------
 ! Particle post-processing that requires timestep vectors.

@@ -337,7 +337,8 @@ module basic
   integer, parameter :: imode_filter_max = 100
   integer :: imode_filter
   integer, dimension(imode_filter_max) :: mode_filter_ntor
-  real :: smooth_par, smooth_dens_parallel
+  real :: smooth_par, smooth_dens_parallel, smooth_par_subtract
+  real :: smooth_par_subtract_parallel ! parallel smoothing of marker pressure subtracted from equilibrium
 #endif
 
   integer :: iohmic_heating  ! 1 = include ohmic heating
