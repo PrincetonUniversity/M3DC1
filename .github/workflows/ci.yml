@@ -19,12 +19,13 @@ env:
   SPACK_REF: releases/v1.2
   SPACK_PACKAGES_REF: releases/v2026.10
   SCOREC_SPACK_PACKAGES_REF: main
-  SPACK_ENV_DIR: .spack/scorec-spack-packages/environments/m3dc1
 
 jobs:
   build:
     name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
+    env:
+      SPACK_ENV_DIR: .spack/scorec-spack-packages/environments/${{ matrix.spack_environment || 'm3dc1' }}
     container:
       image: ${{ matrix.container }}
     defaults:
@@ -50,8 +51,8 @@ jobs:
           spec: m3dc1+3d~complex+st
           exe: m3dc1_3d_st
           cmake: -DM3DC1_ENABLE_3D=ON -DM3DC1_ENABLE_COMPLEX=OFF -DM3DC1_ENABLE_ST=ON
-        # Match the PCMS compile-only CUDA job's toolkit container.
         - name: 3d-cudss
+          spack_environment: m3dc1-cuda
           container: nvidia/cuda:12.6.3-devel-ubuntu24.04
           spec: m3dc1@master+3d~complex~st+cudss+cudss_mg cuda_arch=80
           exe: m3dc1_3d
@@ -117,12 +118,9 @@ jobs:
 
     - name: Register container CUDA toolkit
       if: ${{ matrix.container != '' }}
-      env:
-        CUDA_SPEC: ${{ matrix.spec }}
       run: |
         export PATH="/usr/local/cuda/bin:$PATH"
         spack -e "$SPACK_ENV_DIR" external find --not-buildable cuda
-        spack -e "$SPACK_ENV_DIR" add "$CUDA_SPEC"
 
     - name: Concretize
       run: |
@@ -144,9 +142,9 @@ jobs:
         source build-env.sh
         cmake -S . -B build \
           -DCMAKE_BUILD_TYPE=Release \
-          -DCMAKE_C_COMPILER=mpicc \
-          -DCMAKE_CXX_COMPILER=mpicxx \
-          -DCMAKE_Fortran_COMPILER=mpifort \
+          -DCMAKE_C_COMPILER="$SPACK_CC" \
+          -DCMAKE_CXX_COMPILER="$SPACK_CXX" \
+          -DCMAKE_Fortran_COMPILER="$SPACK_FC" \
           -DM3DC1_REGTEST_NPROCS=4 \
           ${{ matrix.cmake }}
 
