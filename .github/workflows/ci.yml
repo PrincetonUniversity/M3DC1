@@ -115,6 +115,8 @@ jobs:
         spack mirror add --unsigned scorec-buildcache oci://ghcr.io/scorec/scorec-spack-buildcache
         # Same target setting as the scorec-spack-packages workflow.
         spack -e "$SPACK_ENV_DIR" config add "packages:all:require:'target=x86_64_v3'"
+        # Leave room to relocate binaries built with padded prefixes.
+        spack -e "$SPACK_ENV_DIR" config add "config:install_tree:padded_length:false"
 
     - name: Register container CUDA toolkit
       if: ${{ matrix.container != '' }}
