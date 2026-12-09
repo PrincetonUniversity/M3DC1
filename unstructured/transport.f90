@@ -1596,10 +1596,6 @@ subroutine define_transport_coefficients()
 
   integer :: itri, izone, izone_index
   integer :: numelms, def_fields,ier
-  character(len=16) :: policy_setting, validate_setting
-  integer :: policy_status, validate_status
-  real :: resistivity_diff_local, resistivity_diff_max, resistivity_scale_local, resistivity_scale_max
-  real :: source_diff_local, source_diff_max, source_scale_local, source_scale_max
   logical :: parallel_transport, parallel_resistivity, parallel_sources, field_local_transport
 
   logical, save :: first_time = .true.
@@ -1731,16 +1727,10 @@ subroutine define_transport_coefficients()
        (iread_heatsource.eq.0 .and. iheat_sink.eq.0))
   ! Unsupported sources retain serial evaluation and insertion.
   parallel_resistivity = field_local_transport .and. .not.parallel_transport .and. get_init_threads().gt.1
-  ! Gaussian heating and analytic neutral-beam momentum are field-local.
-  ! Profile-backed heating and the heat sink retain their serial path.
+  ! Under the current guards this is false: if both source flags are zero,
+  ! field_local_transport would already select parallel_transport.
+  ! Profile-backed heating and the heat sink remain in the serial loop.
   parallel_sources = parallel_resistivity .and. iread_heatsource.eq.0 .and. iheat_sink.eq.0
-  call get_environment_variable('M3DC1_TRACE_OMP_POLICY',policy_setting,status=policy_status)
-  if(myrank.eq.0 .and. policy_status.eq.0 .and. trim(policy_setting).eq.'1') &
-       print *, 'TRANSPORT_OMP_POLICY', iresfunc, parallel_transport, get_init_threads()
-  if(myrank.eq.0 .and. policy_status.eq.0 .and. trim(policy_setting).eq.'1') &
-       print *, 'RESISTIVITY_OMP_POLICY', iresfunc, parallel_resistivity, get_init_threads()
-  if(myrank.eq.0 .and. policy_status.eq.0 .and. trim(policy_setting).eq.'1') &
-       print *, 'TRANSPORT_SOURCE_OMP_POLICY', parallel_sources, get_init_threads()
   call nvtx_push('transport element assembly')
   if(parallel_transport) then
      allocate(element_dofs(dofs_per_element,7,numelms))
@@ -1750,7 +1740,6 @@ subroutine define_transport_coefficients()
      endif
      call nvtx_push('transport element computation')
      call blas_serial_begin()
-     call nvtx_push('OpenMP transport coefficients')
 !$omp parallel do num_threads(get_init_threads()) schedule(static) default(shared) &
 !$omp private(itri,izone_index,izone)
      do itri=1,numelms
@@ -1767,50 +1756,8 @@ subroutine define_transport_coefficients()
         if(heat_source) element_dofs(:,7,itri) = q_func(izone)
      enddo
 !$omp end parallel do
-     call nvtx_pop()
      call blas_serial_end()
      call nvtx_pop()
-     call get_environment_variable('M3DC1_VALIDATE_RESISTIVITY_OMP',validate_setting,status=validate_status)
-     if(validate_status.eq.0 .and. trim(validate_setting).eq.'1') then
-        resistivity_diff_local = 0.
-        resistivity_scale_local = 0.
-        do itri=1,numelms
-           call define_element_quadrature(itri,int_pts_aux,5)
-           call define_fields(itri,def_fields,1,linear,skip_hyper_update=.true.)
-           call get_zone_index(itri,izone_index)
-           dofs = resistivity_func(izone_index)
-           resistivity_diff_local = max(resistivity_diff_local, &
-                maxval(abs(dofs-element_dofs(:,1,itri))))
-           resistivity_scale_local = max(resistivity_scale_local,maxval(abs(dofs)))
-           dofs = kappa_func()
-           resistivity_diff_local = max(resistivity_diff_local,maxval(abs(dofs-element_dofs(:,2,itri))))
-           resistivity_scale_local = max(resistivity_scale_local,maxval(abs(dofs)))
-           dofs = kappar_func()
-           resistivity_diff_local = max(resistivity_diff_local,maxval(abs(dofs-element_dofs(:,3,itri))))
-           resistivity_scale_local = max(resistivity_scale_local,maxval(abs(dofs)))
-           dofs = denm_func()
-           resistivity_diff_local = max(resistivity_diff_local,maxval(abs(dofs-element_dofs(:,4,itri))))
-           resistivity_scale_local = max(resistivity_scale_local,maxval(abs(dofs)))
-           dofs = viscosity_func()
-           resistivity_diff_local = max(resistivity_diff_local,maxval(abs(dofs-element_dofs(:,5,itri))))
-           resistivity_scale_local = max(resistivity_scale_local,maxval(abs(dofs)))
-           izone = zone_type(izone_index)
-           if(momentum_source) then
-              dofs = force_func(izone)
-              resistivity_diff_local = max(resistivity_diff_local,maxval(abs(dofs-element_dofs(:,6,itri))))
-              resistivity_scale_local = max(resistivity_scale_local,maxval(abs(dofs)))
-           endif
-           if(heat_source) then
-              dofs = q_func(izone)
-              resistivity_diff_local = max(resistivity_diff_local,maxval(abs(dofs-element_dofs(:,7,itri))))
-              resistivity_scale_local = max(resistivity_scale_local,maxval(abs(dofs)))
-           endif
-        enddo
-        call MPI_Allreduce(resistivity_diff_local,resistivity_diff_max,1,MPI_DOUBLE_PRECISION,MPI_MAX,MPI_COMM_WORLD,ier)
-        call MPI_Allreduce(resistivity_scale_local,resistivity_scale_max,1,MPI_DOUBLE_PRECISION,MPI_MAX,MPI_COMM_WORLD,ier)
-        if(myrank.eq.0) print *, 'TRANSPORT_ELEMENT_OMP_COMPARE', iresfunc, resistivity_diff_max, resistivity_scale_max
-     endif
-
      call nvtx_push('transport vector insertion')
      do itri=1,numelms
         dofs = element_dofs(:,1,itri)
@@ -1855,7 +1802,6 @@ subroutine define_transport_coefficients()
      endif
      call nvtx_push('resistivity element computation')
      call blas_serial_begin()
-     call nvtx_push('OpenMP resistivity coefficients')
 !$omp parallel do num_threads(get_init_threads()) schedule(static) default(shared) &
 !$omp private(itri,izone_index,izone)
      do itri=1,numelms
@@ -1870,46 +1816,8 @@ subroutine define_transport_coefficients()
         endif
      enddo
 !$omp end parallel do
-     call nvtx_pop()
      call blas_serial_end()
      call nvtx_pop()
-     call get_environment_variable('M3DC1_VALIDATE_RESISTIVITY_OMP',validate_setting,status=validate_status)
-     if(validate_status.eq.0 .and. trim(validate_setting).eq.'1') then
-        resistivity_diff_local = 0.
-        resistivity_scale_local = 0.
-        source_diff_local = 0.
-        source_scale_local = 0.
-        do itri=1,numelms
-           call define_element_quadrature(itri,int_pts_aux,5)
-           call define_fields(itri,def_fields,1,linear,skip_hyper_update=.true.)
-           call get_zone_index(itri,izone_index)
-           dofs = resistivity_func(izone_index)
-           resistivity_diff_local = max(resistivity_diff_local, &
-                maxval(abs(dofs-element_dofs(:,1,itri))))
-           resistivity_scale_local = max(resistivity_scale_local,maxval(abs(dofs)))
-           if(parallel_sources) then
-              izone = zone_type(izone_index)
-              if(momentum_source) then
-                 dofs = force_func(izone)
-                 source_diff_local = max(source_diff_local,maxval(abs(dofs-element_dofs(:,2,itri))))
-                 source_scale_local = max(source_scale_local,maxval(abs(dofs)))
-              endif
-              if(heat_source) then
-                 dofs = q_func(izone)
-                 source_diff_local = max(source_diff_local,maxval(abs(dofs-element_dofs(:,3,itri))))
-                 source_scale_local = max(source_scale_local,maxval(abs(dofs)))
-              endif
-           endif
-        enddo
-        call MPI_Allreduce(resistivity_diff_local,resistivity_diff_max,1,MPI_DOUBLE_PRECISION,MPI_MAX,MPI_COMM_WORLD,ier)
-        call MPI_Allreduce(resistivity_scale_local,resistivity_scale_max,1,MPI_DOUBLE_PRECISION,MPI_MAX,MPI_COMM_WORLD,ier)
-        if(myrank.eq.0) print *, 'RESISTIVITY_OMP_COMPARE', iresfunc, resistivity_diff_max, resistivity_scale_max
-        if(parallel_sources) then
-           call MPI_Allreduce(source_diff_local,source_diff_max,1,MPI_DOUBLE_PRECISION,MPI_MAX,MPI_COMM_WORLD,ier)
-           call MPI_Allreduce(source_scale_local,source_scale_max,1,MPI_DOUBLE_PRECISION,MPI_MAX,MPI_COMM_WORLD,ier)
-           if(myrank.eq.0) print *, 'TRANSPORT_SOURCE_OMP_COMPARE', source_diff_max, source_scale_max
-        endif
-     endif
   endif
   call nvtx_push('transport serial element loop')
   do itri=1,numelms

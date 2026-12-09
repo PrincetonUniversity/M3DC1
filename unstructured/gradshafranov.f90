@@ -1502,7 +1502,6 @@ endif
   call nvtx_push('GS equilibrium field assembly')
   call nvtx_push('GS post-field element computation')
   call blas_serial_begin()
-  call nvtx_push('OpenMP GS post-field elements')
 !$omp parallel do num_threads(get_init_threads()) schedule(static) default(shared) &
 !$omp private(itri,i,izone,tf,temp)
   do itri=1,numelms
@@ -1538,7 +1537,6 @@ endif
      if(irot.ne.0) post_element_dofs(:,4,itri) = temp(:,4)
   end do
 !$omp end parallel do
-  call nvtx_pop()
   call blas_serial_end()
   call nvtx_pop()
   call nvtx_push('GS post-field vector insertion')
@@ -1774,7 +1772,6 @@ endif
   endif
   call nvtx_push('GS temperature element computation')
   call blas_serial_begin()
-  call nvtx_push('OpenMP GS temperature elements')
 !$omp parallel do num_threads(get_init_threads()) schedule(static) default(shared) private(itri)
   do itri=1,numelms
      call define_element_quadrature(itri, int_pts_main, int_tor)
@@ -1791,7 +1788,6 @@ endif
      post_temperature_dofs(:,2,itri) = intx2(mu79(:,:,OP_1),temp79b)
   end do
 !$omp end parallel do
-  call nvtx_pop()
   call blas_serial_end()
   call nvtx_pop()
   call nvtx_push('GS temperature vector insertion')
@@ -2463,7 +2459,6 @@ subroutine fundef2(error)
 
   call nvtx_push('fundef2 element computation')
   call blas_serial_begin()
-  call nvtx_push('OpenMP gradshafranov / fundef2')
 !$omp parallel do num_threads(get_init_threads()) schedule(static) default(shared) &
 !$omp private(itri,izone,i,iout,mr,pso,psm,pp0,a0,ap,p,ffp0,f,psinb,temp3,temp4)
   do itri=1,numelms
@@ -2570,7 +2565,6 @@ subroutine fundef2(error)
      element_error(itri) = abs(int2(ri_79,temp79c))
   end do
 !$omp end parallel do
-  call nvtx_pop()
   call blas_serial_end()
   call nvtx_pop()
 

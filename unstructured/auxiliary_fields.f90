@@ -367,7 +367,6 @@ endif
   endif
   call nvtx_push('initial temperature element computation')
   call blas_serial_begin()
-  call nvtx_push('OpenMP auxiliary_fields / calculate_temperatures')
 !$omp parallel do num_threads(get_init_threads()) schedule(static) default(shared) &
 !$omp private(itri,i,dofs_te,dofs_ti)
   do itri=1,numelms
@@ -459,7 +458,6 @@ endif
      element_dofs(:,2,itri) = dofs_ti
   end do
 !$omp end parallel do
-  call nvtx_pop()
   call blas_serial_end()
   call nvtx_pop()
   call nvtx_push('initial temperature vector insertion')
@@ -707,7 +705,7 @@ subroutine calculate_auxiliary_fields(ilin)
 
   integer :: def_fields
   integer :: numelms
-  integer, parameter :: diagnostic_field_count = 46, batch_elements = 128
+  integer, parameter :: diagnostic_field_count = 46
   integer, parameter :: slot_mesh_zone = 1
   integer, parameter :: slot_torque_density_em = 2
   integer, parameter :: slot_torque_density_ntv = 3
@@ -758,7 +756,7 @@ subroutine calculate_auxiliary_fields(ilin)
      type(vector_type), pointer :: vec => null()
   end type diagnostic_vector_ref
   type(diagnostic_vector_ref) :: output_vectors(diagnostic_field_count)
-  integer :: i, itri, izone, ibegin, iend, islot
+  integer :: i, itri, izone, ibegin, iend, islot, batch_size
 
   logical :: parallel_output
   integer, dimension(MAX_PTS) :: mr
@@ -838,84 +836,82 @@ subroutine calculate_auxiliary_fields(ilin)
   parallel_output = get_init_threads().gt.1 .and. ibootstrap.eq.0 .and. ikprad.eq.0 .and. &
        xray_detector_enabled.eq.0 .and. .not.density_source .and. &
        (itemp_plot.ne.1 .or. (.not.heat_source .and. .not.rad_source))
-  if(myrank.eq.0) print *, 'DIAGNOSTIC_OUTPUT_OMP_THREADS', &
-       merge(get_init_threads(),1,parallel_output)
+  batch_size = 1
+  if(parallel_output) batch_size = max(1,min(numelms,element_batch_capacity))
+  allocate(element_values(dofs_per_element,diagnostic_field_count,batch_size))
   if(parallel_output .and. numelms.gt.0) then
-     allocate(element_values(dofs_per_element,diagnostic_field_count, &
-          min(numelms,batch_elements)))
      call define_element_quadrature(1,int_pts_aux,5)
      call define_fields(1,0,1,0)
   endif
-  ! Keep vector handles separate from field data: workers only fill element_values.
-  if(parallel_output) then
-     output_vectors(slot_mesh_zone)%vec => mesh_zone%vec
-     output_vectors(slot_torque_density_em)%vec => torque_density_em%vec
-     output_vectors(slot_torque_density_ntv)%vec => torque_density_ntv%vec
-     output_vectors(slot_bdotgradp)%vec => bdotgradp%vec
-     output_vectors(slot_bdotgradt)%vec => bdotgradt%vec
-     if(xray_detector_enabled.eq.1) then
-        output_vectors(slot_chord_mask)%vec => chord_mask%vec
-     end if
-     output_vectors(slot_mag_reg)%vec => mag_reg%vec
-     output_vectors(slot_ef_r)%vec => ef_r%vec
-     output_vectors(slot_ef_phi)%vec => ef_phi%vec
-     output_vectors(slot_ef_z)%vec => ef_z%vec
-     output_vectors(slot_ef_par)%vec => ef_par%vec
-     output_vectors(slot_eta_j)%vec => eta_j%vec
-     output_vectors(slot_z_effective)%vec => z_effective%vec
-     if(ikprad.ne.0) then
-        output_vectors(slot_kprad_totden)%vec => kprad_totden%vec
-     end if
-     if(jadv.eq.0) then
-        output_vectors(slot_psidot)%vec => psidot%vec
-        output_vectors(slot_veldif)%vec => veldif%vec
-        output_vectors(slot_eta_jdb)%vec => eta_jdb%vec
-        output_vectors(slot_bdgp)%vec => bdgp%vec
-        output_vectors(slot_vlbdgp)%vec => vlbdgp%vec
-     end if
-     if(itemp_plot.eq.1) then
-        output_vectors(slot_vdotgradt)%vec => vdotgradt%vec
-        output_vectors(slot_adv1)%vec => adv1%vec
-        output_vectors(slot_adv2)%vec => adv2%vec
-        output_vectors(slot_adv3)%vec => adv3%vec
-        output_vectors(slot_deldotq_perp)%vec => deldotq_perp%vec
-        output_vectors(slot_deldotq_par)%vec => deldotq_par%vec
-        output_vectors(slot_eta_jsq)%vec => eta_jsq%vec
-        output_vectors(slot_vpar_field)%vec => vpar_field%vec
-        output_vectors(slot_f1vplot)%vec => f1vplot%vec
-        output_vectors(slot_f1eplot)%vec => f1eplot%vec
-        output_vectors(slot_f2vplot)%vec => f2vplot%vec
-        output_vectors(slot_f2eplot)%vec => f2eplot%vec
-        output_vectors(slot_f3vplot)%vec => f3vplot%vec
-        output_vectors(slot_f3eplot)%vec => f3eplot%vec
-        output_vectors(slot_jdbobs)%vec => jdbobs%vec
-        output_vectors(slot_pot2_field)%vec => pot2_field%vec
-     end if
-     if(ibootstrap.ne.0) then
-        output_vectors(slot_jp_bs_r)%vec => Jp_BS_r%vec
-        output_vectors(slot_jp_bs_phi)%vec => Jp_BS_phi%vec
-        output_vectors(slot_jp_bs_z)%vec => Jp_BS_z%vec
-        output_vectors(slot_jpdotb)%vec => JpdotB%vec
-        output_vectors(slot_jpdotb_dndpsi)%vec => JpdotB_dndpsi%vec
-        output_vectors(slot_jpdotb_dtedpsi)%vec => JpdotB_dtedpsi%vec
-        output_vectors(slot_jpdotb_dtidpsi)%vec => JpdotB_dtidpsi%vec
-     end if
-     if(ibootstrap.eq.3) then
-        output_vectors(slot_jbs_l31_field)%vec => Jbs_L31_field%vec
-        output_vectors(slot_jbs_l32_field)%vec => Jbs_L32_field%vec
-        output_vectors(slot_jbs_l34_field)%vec => Jbs_L34_field%vec
-        output_vectors(slot_jbs_alpha_field)%vec => Jbs_alpha_field%vec
-     end if
+  ! Reset optional associations for every call; workers only fill element_values.
+  do islot=1,diagnostic_field_count
+     nullify(output_vectors(islot)%vec)
+  enddo
+  output_vectors(slot_mesh_zone)%vec => mesh_zone%vec
+  output_vectors(slot_torque_density_em)%vec => torque_density_em%vec
+  output_vectors(slot_torque_density_ntv)%vec => torque_density_ntv%vec
+  output_vectors(slot_bdotgradp)%vec => bdotgradp%vec
+  output_vectors(slot_bdotgradt)%vec => bdotgradt%vec
+  if(xray_detector_enabled.eq.1) then
+     output_vectors(slot_chord_mask)%vec => chord_mask%vec
   end if
-
+  output_vectors(slot_mag_reg)%vec => mag_reg%vec
+  output_vectors(slot_ef_r)%vec => ef_r%vec
+  output_vectors(slot_ef_phi)%vec => ef_phi%vec
+  output_vectors(slot_ef_z)%vec => ef_z%vec
+  output_vectors(slot_ef_par)%vec => ef_par%vec
+  output_vectors(slot_eta_j)%vec => eta_j%vec
+  output_vectors(slot_z_effective)%vec => z_effective%vec
+  if(ikprad.ne.0) then
+     output_vectors(slot_kprad_totden)%vec => kprad_totden%vec
+  end if
+  if(jadv.eq.0) then
+     output_vectors(slot_psidot)%vec => psidot%vec
+     output_vectors(slot_veldif)%vec => veldif%vec
+     output_vectors(slot_eta_jdb)%vec => eta_jdb%vec
+     output_vectors(slot_bdgp)%vec => bdgp%vec
+     output_vectors(slot_vlbdgp)%vec => vlbdgp%vec
+  end if
+  if(itemp_plot.eq.1) then
+     output_vectors(slot_vdotgradt)%vec => vdotgradt%vec
+     output_vectors(slot_adv1)%vec => adv1%vec
+     output_vectors(slot_adv2)%vec => adv2%vec
+     output_vectors(slot_adv3)%vec => adv3%vec
+     output_vectors(slot_deldotq_perp)%vec => deldotq_perp%vec
+     output_vectors(slot_deldotq_par)%vec => deldotq_par%vec
+     output_vectors(slot_eta_jsq)%vec => eta_jsq%vec
+     output_vectors(slot_vpar_field)%vec => vpar_field%vec
+     output_vectors(slot_f1vplot)%vec => f1vplot%vec
+     output_vectors(slot_f1eplot)%vec => f1eplot%vec
+     output_vectors(slot_f2vplot)%vec => f2vplot%vec
+     output_vectors(slot_f2eplot)%vec => f2eplot%vec
+     output_vectors(slot_f3vplot)%vec => f3vplot%vec
+     output_vectors(slot_f3eplot)%vec => f3eplot%vec
+     output_vectors(slot_jdbobs)%vec => jdbobs%vec
+     output_vectors(slot_pot2_field)%vec => pot2_field%vec
+  end if
+  if(ibootstrap.ne.0) then
+     output_vectors(slot_jp_bs_r)%vec => Jp_BS_r%vec
+     output_vectors(slot_jp_bs_phi)%vec => Jp_BS_phi%vec
+     output_vectors(slot_jp_bs_z)%vec => Jp_BS_z%vec
+     output_vectors(slot_jpdotb)%vec => JpdotB%vec
+     output_vectors(slot_jpdotb_dndpsi)%vec => JpdotB_dndpsi%vec
+     output_vectors(slot_jpdotb_dtedpsi)%vec => JpdotB_dtedpsi%vec
+     output_vectors(slot_jpdotb_dtidpsi)%vec => JpdotB_dtidpsi%vec
+  end if
+  if(ibootstrap.eq.3) then
+     output_vectors(slot_jbs_l31_field)%vec => Jbs_L31_field%vec
+     output_vectors(slot_jbs_l32_field)%vec => Jbs_L32_field%vec
+     output_vectors(slot_jbs_l34_field)%vec => Jbs_L34_field%vec
+     output_vectors(slot_jbs_alpha_field)%vec => Jbs_alpha_field%vec
+  end if
 
   ! EM Torque density
   call nvtx_push('initial output diagnostic element loop')
-  do ibegin=1,numelms,batch_elements
-     iend = min(numelms,ibegin+batch_elements-1)
+  do ibegin=1,numelms,batch_size
+     iend = min(numelms,ibegin+batch_size-1)
      call nvtx_push('initial output diagnostic element computation')
      call blas_serial_begin()
-     call nvtx_push('OpenMP auxiliary_fields / calculate_auxiliary_fields')
 !$omp parallel do if(parallel_output) num_threads(get_init_threads()) schedule(static) default(shared) &
 !$omp private(itri,i,izone,mr,dofs)
      do itri=ibegin,iend
@@ -926,7 +922,7 @@ subroutine calculate_auxiliary_fields(ilin)
 
      temp79a = izone
      dofs = intx2(mu79(:,:,OP_1),temp79a)
-     call store_diagnostic(slot_mesh_zone, mesh_zone%vec, itri, dofs)
+     call store_diagnostic(slot_mesh_zone, itri, dofs)
 
      ! magnetic torque_density (ignoring toroidal magnetic pressure gradient)
 #ifdef USECOMPLEX
@@ -955,7 +951,7 @@ subroutine calculate_auxiliary_fields(ilin)
 #endif
      
 #endif
-     call store_diagnostic(slot_torque_density_em, torque_density_em%vec, itri, dofs)
+     call store_diagnostic(slot_torque_density_em, itri, dofs)
 
      ! NTV torque_density
      if(amupar.ne.0.) then
@@ -1046,7 +1042,7 @@ subroutine calculate_auxiliary_fields(ilin)
      else
         dofs = 0.
      endif
-     call store_diagnostic(slot_torque_density_ntv, torque_density_ntv%vec, itri, dofs)
+     call store_diagnostic(slot_torque_density_ntv, itri, dofs)
 
      ! b dot grad p
      if(ilin.eq.1) then 
@@ -1075,7 +1071,7 @@ subroutine calculate_auxiliary_fields(ilin)
 #endif
      end if
 
-     call store_diagnostic(slot_bdotgradp, bdotgradp%vec, itri, dofs)
+     call store_diagnostic(slot_bdotgradp, itri, dofs)
 
 
      ! b dot grad T        
@@ -1109,7 +1105,7 @@ subroutine calculate_auxiliary_fields(ilin)
         endif
 #endif
      end if
-     call store_diagnostic(slot_bdotgradt, bdotgradt%vec, itri, dofs)
+     call store_diagnostic(slot_bdotgradt, itri, dofs)
 
 
      ! x-ray detector signal
@@ -1118,7 +1114,7 @@ subroutine calculate_auxiliary_fields(ilin)
              x_79, phi_79, z_79, npoints, &
              xray_theta*pi/180., xray_sigma*pi/180., temp79a)
         dofs = intx2(mu79(:,:,OP_1),temp79a)
-        call store_diagnostic(slot_chord_mask, chord_mask%vec, itri, dofs)
+        call store_diagnostic(slot_chord_mask, itri, dofs)
      end if
 
      ! magnetic_region
@@ -1126,119 +1122,119 @@ subroutine calculate_auxiliary_fields(ilin)
           x_79,z_79,mr)
      temp79a = mr
      dofs = intx2(mu79(:,:,OP_1),temp79a)
-     call store_diagnostic(slot_mag_reg, mag_reg%vec, itri, dofs)
+     call store_diagnostic(slot_mag_reg, itri, dofs)
 
      ! electric_field
      call electric_field_r(ilin,temp79a,izone)
      dofs = intx2(mu79(:,:,OP_1),temp79a)
-     call store_diagnostic(slot_ef_r, ef_r%vec, itri, dofs)
+     call store_diagnostic(slot_ef_r, itri, dofs)
 
      call electric_field_phi(ilin,temp79a,izone)
      if(itor.eq.0) temp79a = temp79a/rzero
      dofs = intx2(mu79(:,:,OP_1),temp79a)
-     call store_diagnostic(slot_ef_phi, ef_phi%vec, itri, dofs)
+     call store_diagnostic(slot_ef_phi, itri, dofs)
 
      call electric_field_z(ilin,temp79a,izone)
      dofs = intx2(mu79(:,:,OP_1),temp79a)
-     call store_diagnostic(slot_ef_z, ef_z%vec, itri, dofs)
+     call store_diagnostic(slot_ef_z, itri, dofs)
 
      call electric_field_par(ilin,temp79a,izone)
      dofs = intx2(mu79(:,:,OP_1),temp79a)
-     call store_diagnostic(slot_ef_par, ef_par%vec, itri, dofs)
+     call store_diagnostic(slot_ef_par, itri, dofs)
 
      call electric_field_eta_j(ilin,temp79a)
      dofs = intx2(mu79(:,:,OP_1),temp79a)
-     call store_diagnostic(slot_eta_j, eta_j%vec, itri, dofs)
+     call store_diagnostic(slot_eta_j, itri, dofs)
 
      call calculate_zeff(itri, temp79a)
      dofs = intx2(mu79(:,:,OP_1),temp79a)
-     call store_diagnostic(slot_z_effective, z_effective%vec, itri, dofs)
+     call store_diagnostic(slot_z_effective, itri, dofs)
 
      if(ikprad.ne.0) then
         call calculate_kprad_totden(itri, temp79a)
         dofs = intx2(mu79(:,:,OP_1),temp79a)
-        call store_diagnostic(slot_kprad_totden, kprad_totden%vec, itri, dofs)
+        call store_diagnostic(slot_kprad_totden, itri, dofs)
      end if
      
      if(jadv.eq.0) then
         call electric_field_psidot(ilin,temp79a)
         dofs = intx2(mu79(:,:,OP_1),temp79a)
-        call store_diagnostic(slot_psidot, psidot%vec, itri, dofs)
+        call store_diagnostic(slot_psidot, itri, dofs)
 
         call electric_field_veldif(ilin,temp79a)
         dofs = intx2(mu79(:,:,OP_1),temp79a)
-        call store_diagnostic(slot_veldif, veldif%vec, itri, dofs)
+        call store_diagnostic(slot_veldif, itri, dofs)
 
         call ef_eta_jdb(ilin,temp79a)
         dofs = intx2(mu79(:,:,OP_1),temp79a)
-        call store_diagnostic(slot_eta_jdb, eta_jdb%vec, itri, dofs)
+        call store_diagnostic(slot_eta_jdb, itri, dofs)
 
         call ef_bdgp(ilin,temp79a)
         dofs = intx2(mu79(:,:,OP_1),temp79a)
-        call store_diagnostic(slot_bdgp, bdgp%vec, itri, dofs)
+        call store_diagnostic(slot_bdgp, itri, dofs)
 
         call ef_vlbdgp(ilin,temp79a)
         dofs = intx2(mu79(:,:,OP_1),temp79a)
-        call store_diagnostic(slot_vlbdgp, vlbdgp%vec, itri, dofs)
+        call store_diagnostic(slot_vlbdgp, itri, dofs)
      endif
 
      if(itemp_plot.eq.1) then
         call advection(temp79a)
         dofs = intx2(mu79(:,:,OP_1),temp79a)
-        call store_diagnostic(slot_vdotgradt, vdotgradt%vec, itri, dofs)
+        call store_diagnostic(slot_vdotgradt, itri, dofs)
 
         call advection1(temp79a)
         dofs = intx2(mu79(:,:,OP_1),temp79a)
-        call store_diagnostic(slot_adv1, adv1%vec, itri, dofs)
+        call store_diagnostic(slot_adv1, itri, dofs)
 
         call advection2(temp79a)
         dofs = intx2(mu79(:,:,OP_1),temp79a)
-        call store_diagnostic(slot_adv2, adv2%vec, itri, dofs)
+        call store_diagnostic(slot_adv2, itri, dofs)
 
         call advection3(temp79a)
         dofs = intx2(mu79(:,:,OP_1),temp79a)
-        call store_diagnostic(slot_adv3, adv3%vec, itri, dofs)
+        call store_diagnostic(slot_adv3, itri, dofs)
   
         call hf_perp(dofs)
-        call store_diagnostic(slot_deldotq_perp, deldotq_perp%vec, itri, dofs)
+        call store_diagnostic(slot_deldotq_perp, itri, dofs)
      
         call hf_par(dofs)
-        call store_diagnostic(slot_deldotq_par, deldotq_par%vec, itri, dofs)
+        call store_diagnostic(slot_deldotq_par, itri, dofs)
 
         call ohmic(temp79a)
         dofs = intx2(mu79(:,:,OP_1),temp79a)
-        call store_diagnostic(slot_eta_jsq, eta_jsq%vec, itri, dofs)
+        call store_diagnostic(slot_eta_jsq, itri, dofs)
 
         call vpar_get(temp79a)
         dofs = intx2(mu79(:,:,OP_1),temp79a)
-        call store_diagnostic(slot_vpar_field, vpar_field%vec, itri, dofs)
+        call store_diagnostic(slot_vpar_field, itri, dofs)
 
         call f1vplot_sub(dofs)
-        call store_diagnostic(slot_f1vplot, f1vplot%vec, itri, dofs)
+        call store_diagnostic(slot_f1vplot, itri, dofs)
 
         call f1eplot_sub(dofs)
-        call store_diagnostic(slot_f1eplot, f1eplot%vec, itri, dofs)
+        call store_diagnostic(slot_f1eplot, itri, dofs)
 
         call f2vplot_sub(dofs)
-        call store_diagnostic(slot_f2vplot, f2vplot%vec, itri, dofs)
+        call store_diagnostic(slot_f2vplot, itri, dofs)
         sig79 = 0
         if(density_source) call eval_ops(itri, sigma_field, sig79)
         call calculate_sigma_e(itri)
         call f2eplot_sub(dofs)
-        call store_diagnostic(slot_f2eplot, f2eplot%vec, itri, dofs)
+        call store_diagnostic(slot_f2eplot, itri, dofs)
         call calculate_qdfac(itri,qd79)
         call f3vplot_sub(dofs)
-        call store_diagnostic(slot_f3vplot, f3vplot%vec, itri, dofs)
+        call store_diagnostic(slot_f3vplot, itri, dofs)
 
         call f3eplot_sub(dofs)
-        call store_diagnostic(slot_f3eplot, f3eplot%vec, itri, dofs)
+        call store_diagnostic(slot_f3eplot, itri, dofs)
 
         call jdbobs_sub(temp79a)
         dofs = intx2(mu79(:,:,OP_1),temp79a)
-        call store_diagnostic(slot_jdbobs, jdbobs%vec, itri, dofs)
+        call store_diagnostic(slot_jdbobs, itri, dofs)
 
      call potential2(dofs)
-     call store_diagnostic(slot_pot2_field, pot2_field%vec, itri, dofs)
+     call store_diagnostic(slot_pot2_field, itri, dofs)
 
         
      end if  ! on itemp_plot.eq.1
@@ -1266,62 +1262,59 @@ subroutine calculate_auxiliary_fields(ilin)
       
       dofs = -intx4(mu79(:,:,OP_1),ri_79,pst79(:,OP_DZ),temp79a) &
              -intx3(mu79(:,:,OP_1),bfpt79(:,OP_DR),temp79a)
-      call store_diagnostic(slot_jp_bs_r, Jp_BS_r%vec, itri, dofs)
+      call store_diagnostic(slot_jp_bs_r, itri, dofs)
     
       
       dofs = intx4(mu79(:,:,OP_1),ri_79,bzt79(:,OP_1),temp79a) 
-      call store_diagnostic(slot_jp_bs_phi, Jp_BS_phi%vec, itri, dofs)
+      call store_diagnostic(slot_jp_bs_phi, itri, dofs)
       
       
       dofs =  intx4(mu79(:,:,OP_1),ri_79,pst79(:,OP_DR),temp79a) &
              -intx3(mu79(:,:,OP_1),bfpt79(:,OP_DZ),temp79a)
-      call store_diagnostic(slot_jp_bs_z, Jp_BS_z%vec, itri, dofs)
+      call store_diagnostic(slot_jp_bs_z, itri, dofs)
 
       
       dofs = intx2(mu79(:,:,OP_1),temp79b) 
-      call store_diagnostic(slot_jpdotb, JpdotB%vec, itri, dofs)
+      call store_diagnostic(slot_jpdotb, itri, dofs)
 
       dofs = intx2(mu79(:,:,OP_1),temp79c) 
-      call store_diagnostic(slot_jpdotb_dndpsi, JpdotB_dndpsi%vec, itri, dofs)
+      call store_diagnostic(slot_jpdotb_dndpsi, itri, dofs)
 
 
       dofs = intx2(mu79(:,:,OP_1),temp79d) 
-      call store_diagnostic(slot_jpdotb_dtedpsi, JpdotB_dtedpsi%vec, itri, dofs)
+      call store_diagnostic(slot_jpdotb_dtedpsi, itri, dofs)
 
       dofs = intx2(mu79(:,:,OP_1),temp79e) 
-      call store_diagnostic(slot_jpdotb_dtidpsi, JpdotB_dtidpsi%vec, itri, dofs)
+      call store_diagnostic(slot_jpdotb_dtidpsi, itri, dofs)
 
       if(ibootstrap .eq. 3)then
          dofs = intx2(mu79(:,:,OP_1),jbsl3179(:,OP_1)) 
-         call store_diagnostic(slot_jbs_l31_field, Jbs_L31_field%vec, itri, dofs)
+         call store_diagnostic(slot_jbs_l31_field, itri, dofs)
 
          dofs = intx2(mu79(:,:,OP_1),jbsl3279(:,OP_1)) 
-         call store_diagnostic(slot_jbs_l32_field, Jbs_L32_field%vec, itri, dofs)
+         call store_diagnostic(slot_jbs_l32_field, itri, dofs)
 
          dofs = intx2(mu79(:,:,OP_1),jbsl3479(:,OP_1)) 
-         call store_diagnostic(slot_jbs_l34_field, Jbs_L34_field%vec, itri, dofs)
+         call store_diagnostic(slot_jbs_l34_field, itri, dofs)
          
          dofs = intx2(mu79(:,:,OP_1),jbsalpha79(:,OP_1)) 
-         call store_diagnostic(slot_jbs_alpha_field, Jbs_alpha_field%vec, itri, dofs)
+         call store_diagnostic(slot_jbs_alpha_field, itri, dofs)
       endif
      end if
      end do
 !$omp end parallel do
-     call nvtx_pop()
      call blas_serial_end()
      call nvtx_pop()
-     if(parallel_output) then
-        call nvtx_push('initial output diagnostic vector insertion')
-        do itri=ibegin,iend
-           do islot=1,diagnostic_field_count
-              if(associated(output_vectors(islot)%vec)) then
-                 call vector_insert_block(output_vectors(islot)%vec,itri,1, &
-                      element_values(:,islot,itri-ibegin+1),VEC_ADD)
-              end if
-           end do
+     call nvtx_push('initial output diagnostic vector insertion')
+     do itri=ibegin,iend
+        do islot=1,diagnostic_field_count
+           if(associated(output_vectors(islot)%vec)) then
+              call vector_insert_block(output_vectors(islot)%vec,itri,1, &
+                   element_values(:,islot,itri-ibegin+1),VEC_ADD)
+           end if
         end do
-        call nvtx_pop()
-     end if
+     end do
+     call nvtx_pop()
   end do
   call nvtx_pop()
   if(allocated(element_values)) deallocate(element_values)
@@ -1394,16 +1387,11 @@ subroutine calculate_auxiliary_fields(ilin)
   
   contains
 
-  subroutine store_diagnostic(slot, vec, element, values)
+  subroutine store_diagnostic(slot, element, values)
     integer, intent(in) :: slot, element
-    type(vector_type), intent(inout) :: vec
     vectype, intent(in) :: values(dofs_per_element)
 
-    if(parallel_output) then
-       element_values(:,slot,element-ibegin+1) = values
-    else
-       call vector_insert_block(vec,element,1,values,VEC_ADD)
-    endif
+    element_values(:,slot,element-ibegin+1) = values
   end subroutine store_diagnostic
 
 end subroutine calculate_auxiliary_fields

@@ -203,7 +203,6 @@ end subroutine apply_bc
 #endif
   integer, intent(in), optional :: tags
 
-  integer, parameter :: batch_elements = 128
   integer :: numelms, itri, m, n, isize, ibegin, iend
 
   vectype, dimension(dofs_per_element,dofs_per_element,2,2) :: temp
@@ -230,7 +229,7 @@ end subroutine apply_bc
        mat%mat%m, mat%mat%n
   numelms = local_elements()
   allocate(element_mats(dofs_per_element,dofs_per_element,isize,isize, &
-       min(numelms,batch_elements)))
+       min(numelms,element_batch_capacity)))
 
   if(numelms.gt.0) then
      call define_element_quadrature(1,int_pts_main,5)
@@ -238,11 +237,10 @@ end subroutine apply_bc
   endif
 
   call nvtx_push('newvar element assembly')
-  do ibegin=1,numelms,batch_elements
-     iend = min(numelms,ibegin+batch_elements-1)
+  do ibegin=1,numelms,element_batch_capacity
+     iend = min(numelms,ibegin+element_batch_capacity-1)
      call nvtx_push('newvar element computation')
      call blas_serial_begin()
-     call nvtx_push('OpenMP newvar / create_newvar_matrix')
 !$omp parallel do num_threads(get_init_threads()) schedule(static) default(shared) &
 !$omp private(itri,temp)
      do itri=ibegin,iend
@@ -303,7 +301,6 @@ end subroutine apply_bc
      element_mats(:,:,:,:,itri-ibegin+1) = temp(:,:,1:isize,1:isize)
      end do
 !$omp end parallel do
-     call nvtx_pop()
      call blas_serial_end()
      call nvtx_pop()
 

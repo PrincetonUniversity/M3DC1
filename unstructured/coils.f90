@@ -164,6 +164,7 @@ contains
    use newvar_mod
    use m3dc1_omp
    use nvtx_ranges
+   use mpi
 
 	   implicit none
 
@@ -174,14 +175,12 @@ contains
    integer, intent(in) :: ipole                ! type of field to add
    integer, intent(out) :: ierr
 
-   integer :: numelms, k, itri, local_ierr
+   integer :: numelms, k, itri, local_ierr, element_status, mpi_ierr
 
    type(field_type) :: psi_vec
    vectype, dimension(dofs_per_element) :: dofs
    real, allocatable :: g(:,:)
    vectype, allocatable :: element_dofs(:,:)
-   integer, allocatable :: element_error(:)
-   logical, save :: thread_count_reported = .false.
 
    ierr = 0
    if(nc.le.0) return
@@ -191,24 +190,15 @@ contains
    psi_vec = 0.
    
    numelms = local_elements()
-   allocate(element_dofs(dofs_per_element,numelms), element_error(numelms))
-   element_error = 0
+   allocate(element_dofs(dofs_per_element,numelms))
+   element_status = 0
 
 
    call nvtx_push('coil element computation')
    call blas_serial_begin()
-   call nvtx_push('OpenMP coils / field_from_coils')
 !$omp parallel num_threads(get_init_threads()) default(shared) private(itri,k,dofs,g,local_ierr)
-#ifdef _OPENMP
-!$omp master
-   if(myrank.eq.0 .and. .not.thread_count_reported) then
-      print *, 'COIL_OMP_THREADS', get_team_size()
-      thread_count_reported = .true.
-   endif
-!$omp end master
-#endif
    allocate(g(MAX_PTS,nc))
-!$omp do schedule(static)
+!$omp do schedule(static) reduction(max:element_status)
    do itri=1,numelms
 
        call define_element_quadrature(itri,int_pts_main,int_pts_tor)
@@ -217,7 +207,7 @@ contains
        ! Field due to coil currents
        temp79a = 0.
        call gvect0(x_79,z_79,npoints,xc,zc,nc,g(1:npoints,:),ipole,local_ierr)
-       element_error(itri) = local_ierr
+       element_status = max(element_status, local_ierr)
        if(local_ierr.ne.0) cycle
        do k=1, nc
           temp79a = temp79a - g(:,k)*ic(k)
@@ -229,26 +219,24 @@ contains
 !$omp end do
    deallocate(g)
 !$omp end parallel
-   call nvtx_pop()
    call blas_serial_end()
    call nvtx_pop()
 
-    call nvtx_push('coil vector insertion')
-    do itri=1,numelms
-       if(element_error(itri).ne.0) then
-          ierr = element_error(itri)
-          exit
-       endif
-       call vector_insert_block(psi_vec%vec, itri, 1, element_dofs(:,itri), MAT_ADD)
-    enddo
-    deallocate(element_dofs,element_error)
-    call nvtx_pop()
-
+    ! All ranks must agree before any enter the collective shared sum.
+    call MPI_Allreduce(element_status, ierr, 1, MPI_INTEGER, MPI_MAX, MPI_COMM_WORLD, mpi_ierr)
     if(ierr.ne.0) then
+       deallocate(element_dofs)
        call destroy_field(psi_vec)
        call nvtx_pop()
        return
     endif
+
+    call nvtx_push('coil vector insertion')
+    do itri=1,numelms
+       call vector_insert_block(psi_vec%vec, itri, 1, element_dofs(:,itri), MAT_ADD)
+    enddo
+    deallocate(element_dofs)
+    call nvtx_pop()
 
     call nvtx_push('coil shared sum')
     call sum_shared(psi_vec%vec)

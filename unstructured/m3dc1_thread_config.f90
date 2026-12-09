@@ -6,6 +6,7 @@ module m3dc1_thread_config
 #endif
   implicit none
   private
+  integer, parameter, public :: element_batch_capacity = 256
   integer, save :: init_threads = 1, wall_threads = 1
   logical, save :: configured = .false., init_override = .false.
   public :: initialize_thread_config, get_init_threads, get_wall_threads

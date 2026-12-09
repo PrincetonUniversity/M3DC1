@@ -817,7 +817,6 @@ end module sparse
 module m3dc1_omp
   use m3dc1_thread_config
   implicit none
-  logical :: scalar_force_serial_override = .false.
 contains
   pure logical function resistivity_model_thread_safe(model)
     integer, intent(in) :: model

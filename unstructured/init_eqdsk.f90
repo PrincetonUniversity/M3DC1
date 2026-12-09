@@ -129,7 +129,6 @@ subroutine eqdsk_init()
 
        call nvtx_push('eqdsk element computation')
        call blas_serial_begin()
-       call nvtx_push('OpenMP init_eqdsk / eqdsk_init')
 !$omp parallel do num_threads(get_init_threads()) schedule(static) private(itri,dofs)
        do itri=1,numelms
           call define_element_quadrature(itri,int_pts_main,int_pts_tor)
@@ -162,7 +161,6 @@ subroutine eqdsk_init()
           element_dofs(:,4,itri) = dofs
        end do
 !$omp end parallel do
-       call nvtx_pop()
        call blas_serial_end()
        call nvtx_pop()
 

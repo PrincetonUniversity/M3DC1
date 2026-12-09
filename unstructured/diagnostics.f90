@@ -718,8 +718,6 @@ subroutine calculate_scalars()
 
   use basic
   use m3dc1_omp
-#ifdef _OPENMP
-#endif
   use nvtx_ranges
   use mesh_mod
   use arrays
@@ -737,8 +735,6 @@ subroutine calculate_scalars()
   implicit none
  
   integer :: itri, numelms, def_fields, ier
-  character(len=16) :: policy_setting, force_serial_setting
-  integer :: policy_status, force_serial_status
   logical :: parallel_scalars
   integer :: is_edge(3)  ! is inode on boundary
   real :: n(2,3),tpifac,tpirzero, t0
@@ -834,19 +830,12 @@ subroutine calculate_scalars()
        ibootstrap.eq.0 .and. ipellet.eq.0 .and. ipforce.eq.0 .and. &
        icd_source.eq.0 .and. .not.density_source .and. &
        .not.rad_source
-  call get_environment_variable('M3DC1_SCALAR_FORCE_SERIAL',force_serial_setting,status=force_serial_status)
-  if(force_serial_status.eq.0 .and. trim(force_serial_setting).eq.'1') parallel_scalars = .false.
-  if(scalar_force_serial_override) parallel_scalars = .false.
-  call get_environment_variable('M3DC1_TRACE_OMP_POLICY',policy_setting,status=policy_status)
-  if(myrank.eq.0 .and. policy_status.eq.0 .and. trim(policy_setting).eq.'1') &
-       print *, 'SCALARS_OMP_POLICY', iresfunc, parallel_scalars, get_init_threads()
   if(parallel_scalars .and. numelms.gt.0) then
      call define_element_quadrature(1,int_pts_diag,int_pts_tor)
      call define_fields(1,0,0,0)
   endif
   call nvtx_push('scalar element integration')
   call blas_serial_begin()
-  call nvtx_push('OpenMP diagnostics / calculate_scalars')
 !$omp parallel do if(parallel_scalars) num_threads(get_init_threads()) schedule(static) default(shared) &
 !$omp private(itri,mr,co,sn,is_edge,n,iedge,idim,izone,izonedim,izone_ind,i,j,ip,t0) &
 !$omp reduction(+:ekinp,ekinpd,ekinph,ekint,ekintd,ekinth,ekin3,ekin3d,ekin3h,wallcur) &
@@ -1168,7 +1157,6 @@ subroutine calculate_scalars()
      endif
   end do
 !$omp end parallel do
-  call nvtx_pop()
   if(parallel_scalars) then
      call nvtx_push('scalar ordered boundary pass')
      do itri=1,numelms
@@ -1322,37 +1310,7 @@ subroutine calculate_scalars()
 
 end subroutine calculate_scalars
 
-subroutine calculate_scalars_with_validation()
-  use basic, only: myrank
-  use m3dc1_omp, only: scalar_force_serial_override
-  implicit none
-  integer :: scalar_validate_status, scalar_index
-  character(len=16) :: scalar_validate_setting
-  double precision :: scalar_serial(82), scalar_parallel(82), scalar_max_abs, scalar_max_rel, scalar_scale
-     call get_environment_variable('M3DC1_VALIDATE_SCALAR_OMP',scalar_validate_setting,status=scalar_validate_status)
-     if(scalar_validate_status.eq.0 .and. trim(scalar_validate_setting).eq.'1') then
-        scalar_force_serial_override = .true.
-        call calculate_scalars
-        call snapshot_scalar_diagnostics(scalar_serial)
-        scalar_force_serial_override = .false.
-        call calculate_scalars
-        call snapshot_scalar_diagnostics(scalar_parallel)
-        if(myrank.eq.0) then
-           scalar_max_abs = 0.
-           scalar_max_rel = 0.
-           do scalar_index=1,82
-              scalar_scale = max(abs(scalar_serial(scalar_index)),abs(scalar_parallel(scalar_index)))
-              scalar_max_abs = max(scalar_max_abs,abs(scalar_serial(scalar_index)-scalar_parallel(scalar_index)))
-              if(scalar_scale.gt.1.e-12) scalar_max_rel = max(scalar_max_rel, &
-                   abs(scalar_serial(scalar_index)-scalar_parallel(scalar_index))/scalar_scale)
-              print *, 'SCALAR_OMP_COMPARE', scalar_index, scalar_serial(scalar_index), scalar_parallel(scalar_index)
-           enddo
-           print *, 'SCALAR_OMP_COMPARE_MAX', scalar_max_abs, scalar_max_rel
-        endif
-     else
-        call calculate_scalars
-     endif
-end subroutine calculate_scalars_with_validation
+
 
 
 
@@ -2540,8 +2498,6 @@ subroutine calculate_ke()
 #ifdef USE3D
   use basic
   use m3dc1_omp
-#ifdef _OPENMP
-#endif
   use nvtx_ranges
   use mesh_mod
   use arrays
@@ -2570,11 +2526,8 @@ subroutine calculate_ke()
   type(field_type), allocatable :: chi_tc(:), chi_ts(:)
 #ifdef USEST
   type(field_type) :: vx_field, vy_field, vp_field
-  vectype, dimension(dofs_per_element) :: dofs
   vectype, allocatable :: component_dofs(:,:,:)
-  integer :: ibegin, iend, islot, component_batch_size, component_validate_status
-  character(len=16) :: component_validate_setting
-  real :: component_diff_local, component_diff_max, component_scale_local, component_scale_max
+  integer :: ibegin, iend, islot, component_batch_size
 #endif
 
   NMAX = ike_harmonics
@@ -2627,17 +2580,12 @@ subroutine calculate_ke()
      call define_element_quadrature(1,int_pts_diag,int_pts_tor)
      call define_fields(1,0,1,0)
   endif
-  component_batch_size = max(1,min(numelms,256))
+  component_batch_size = max(1,min(numelms,element_batch_capacity))
   allocate(component_dofs(dofs_per_element,3,component_batch_size))
-  call get_environment_variable('M3DC1_VALIDATE_HARMONIC_OMP',component_validate_setting, &
-       status=component_validate_status)
-  component_diff_local = 0.
-  component_scale_local = 0.
   call blas_serial_begin()
   do ibegin=1,numelms,component_batch_size
      iend = min(numelms,ibegin+component_batch_size-1)
      call nvtx_push('kinetic harmonic component compute')
-     call nvtx_push('OpenMP kinetic harmonic components')
 !$omp parallel do if(get_init_threads().gt.1) num_threads(get_init_threads()) schedule(static) default(shared) &
 !$omp private(itri,islot)
      do itri=ibegin,iend
@@ -2652,35 +2600,11 @@ subroutine calculate_ke()
      enddo
 !$omp end parallel do
      call nvtx_pop()
-     call nvtx_pop()
-     if(component_validate_status.eq.0 .and. trim(component_validate_setting).eq.'1') then
-        do itri=ibegin,iend
-           islot = itri-ibegin+1
-           call define_element_quadrature(itri,int_pts_diag,int_pts_tor)
-           call define_fields(itri,def_fields,1,0,skip_hyper_update=.true.)
-           dofs = - intx3(mu79(:,:,OP_1),pht79(:,OP_DZ),r_79) &
-             + intx3(mu79(:,:,OP_1),cht79(:,OP_DR),ri2_79)
-           component_diff_local = max(component_diff_local,maxval(abs(dofs-component_dofs(:,1,islot))))
-           component_scale_local = max(component_scale_local,maxval(abs(dofs)))
-           dofs = intx3(mu79(:,:,OP_1),pht79(:,OP_DR),r_79) &
-             + intx3(mu79(:,:,OP_1),cht79(:,OP_DZ),ri2_79)
-           component_diff_local = max(component_diff_local,maxval(abs(dofs-component_dofs(:,2,islot))))
-           component_scale_local = max(component_scale_local,maxval(abs(dofs)))
-           dofs = intx3(mu79(:,:,OP_1),vzt79(:,OP_1),r_79)
-           component_diff_local = max(component_diff_local,maxval(abs(dofs-component_dofs(:,3,islot))))
-           component_scale_local = max(component_scale_local,maxval(abs(dofs)))
-        enddo
-     endif
      call nvtx_push('kinetic harmonic component insertion')
      call insert_harmonic_components(ibegin,iend,component_dofs,vx_field,vy_field,vp_field)
      call nvtx_pop()
   enddo
   call blas_serial_end()
-  if(component_validate_status.eq.0 .and. trim(component_validate_setting).eq.'1') then
-     call mpi_allreduce(component_diff_local,component_diff_max,1,MPI_DOUBLE_PRECISION,MPI_MAX,mpi_comm_world,ier)
-     call mpi_allreduce(component_scale_local,component_scale_max,1,MPI_DOUBLE_PRECISION,MPI_MAX,mpi_comm_world,ier)
-     if(myrank.eq.0) print *, 'HARMONIC_COMPONENT_OMP_COMPARE', 'kinetic', component_diff_max, component_scale_max
-  endif
   deallocate(component_dofs)
 
   call nvtx_pop()
@@ -2935,8 +2859,6 @@ subroutine calculate_bh()
 #ifdef USE3D
   use basic
   use m3dc1_omp
-#ifdef _OPENMP
-#endif
   use nvtx_ranges
   use mesh_mod
   use arrays
@@ -2963,11 +2885,8 @@ subroutine calculate_bh()
   type(field_type), allocatable :: fp_tc(:), fp_ts(:)
 #ifdef USEST
   type(field_type) :: bx_field, by_field, bp_field
-  vectype, dimension(dofs_per_element) :: dofs
   vectype, allocatable :: component_dofs(:,:,:)
-  integer :: ibegin, iend, islot, component_batch_size, component_validate_status
-  character(len=16) :: component_validate_setting
-  real :: component_diff_local, component_diff_max, component_scale_local, component_scale_max
+  integer :: ibegin, iend, islot, component_batch_size
 #endif
 
   BNMAX = ibh_harmonics
@@ -3018,17 +2937,12 @@ subroutine calculate_bh()
      call define_element_quadrature(1,int_pts_diag,int_pts_tor)
      call define_fields(1,0,1,0)
   endif
-  component_batch_size = max(1,min(numelms,256))
+  component_batch_size = max(1,min(numelms,element_batch_capacity))
   allocate(component_dofs(dofs_per_element,3,component_batch_size))
-  call get_environment_variable('M3DC1_VALIDATE_HARMONIC_OMP',component_validate_setting, &
-       status=component_validate_status)
-  component_diff_local = 0.
-  component_scale_local = 0.
   call blas_serial_begin()
   do ibegin=1,numelms,component_batch_size
      iend = min(numelms,ibegin+component_batch_size-1)
      call nvtx_push('magnetic harmonic component compute')
-     call nvtx_push('OpenMP magnetic harmonic components')
 !$omp parallel do if(get_init_threads().gt.1) num_threads(get_init_threads()) schedule(static) default(shared) &
 !$omp private(itri,islot)
      do itri=ibegin,iend
@@ -3043,35 +2957,11 @@ subroutine calculate_bh()
      enddo
 !$omp end parallel do
      call nvtx_pop()
-     call nvtx_pop()
-     if(component_validate_status.eq.0 .and. trim(component_validate_setting).eq.'1') then
-        do itri=ibegin,iend
-           islot = itri-ibegin+1
-           call define_element_quadrature(itri,int_pts_diag,int_pts_tor)
-           call define_fields(itri,def_fields,1,0,skip_hyper_update=.true.)
-           dofs = - intx3(mu79(:,:,OP_1),pst79(:,OP_DZ),ri_79) &
-             - intx2(mu79(:,:,OP_1),bfpt79(:,OP_DR))
-           component_diff_local = max(component_diff_local,maxval(abs(dofs-component_dofs(:,1,islot))))
-           component_scale_local = max(component_scale_local,maxval(abs(dofs)))
-           dofs = intx3(mu79(:,:,OP_1),pst79(:,OP_DR),ri_79) &
-             - intx2(mu79(:,:,OP_1),bfpt79(:,OP_DZ))
-           component_diff_local = max(component_diff_local,maxval(abs(dofs-component_dofs(:,2,islot))))
-           component_scale_local = max(component_scale_local,maxval(abs(dofs)))
-           dofs = intx3(mu79(:,:,OP_1),bzt79(:,OP_1),ri_79)
-           component_diff_local = max(component_diff_local,maxval(abs(dofs-component_dofs(:,3,islot))))
-           component_scale_local = max(component_scale_local,maxval(abs(dofs)))
-        enddo
-     endif
      call nvtx_push('magnetic harmonic component insertion')
      call insert_harmonic_components(ibegin,iend,component_dofs,bx_field,by_field,bp_field)
      call nvtx_pop()
   enddo
   call blas_serial_end()
-  if(component_validate_status.eq.0 .and. trim(component_validate_setting).eq.'1') then
-     call mpi_allreduce(component_diff_local,component_diff_max,1,MPI_DOUBLE_PRECISION,MPI_MAX,mpi_comm_world,ier)
-     call mpi_allreduce(component_scale_local,component_scale_max,1,MPI_DOUBLE_PRECISION,MPI_MAX,mpi_comm_world,ier)
-     if(myrank.eq.0) print *, 'HARMONIC_COMPONENT_OMP_COMPARE', 'magnetic', component_diff_max, component_scale_max
-  endif
   deallocate(component_dofs)
 
   call nvtx_pop()

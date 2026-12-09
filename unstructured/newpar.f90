@@ -985,7 +985,7 @@ endif
      if(myrank.eq.0 .and. iprint.ge.2) print *, "  scalars"
      if(myrank.eq.0 .and. itimer.eq.1) call second(tstart)
      call nvtx_push('derived scalar diagnostics')
-     call calculate_scalars_with_validation()
+     call calculate_scalars()
      call nvtx_pop()
      if(myrank.eq.0 .and. itimer.eq.1) then
         call second(tend)
