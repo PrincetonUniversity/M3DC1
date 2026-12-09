@@ -53,7 +53,7 @@ typedef struct CudssBlock CudssBlock;
  *   h_colidx          int32[local_nnz], PLANE-LOCAL (global-within-plane) cols.
  *   h_vals            cudss_scalar_t[local_nnz], matching values.
  *   local_nnz         number of local nonzeros.
- *   comm_lib_path     path to libcudss_commlayer_nccl.so.0 (used only when the
+ *   comm_lib_path     path to libcudss_commlayer_nccl.so (used only when the
  *                     plane spans >1 rank; may be NULL otherwise).
  *
  * The CUDA device must already be the one PETSc uses for this rank's vectors

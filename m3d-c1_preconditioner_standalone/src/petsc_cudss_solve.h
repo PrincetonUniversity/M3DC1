@@ -21,9 +21,9 @@
  * KSPSetFromOptions) and installs the cuDSS block-Jacobi PCShell on it.
  * The returned KSP owns the cuDSS block and plane communicator; both are
  * freed by KSPDestroy.  m3dc1_scorec calls it from
- * matrix_solve::solve_cudss / solve_cudss_with_guess when _kspSet == 0 and
- * reuses the KSP across solves (the factorization is NOT refreshed when A's
- * values change); the standalone driver calls it per rep.
+ * matrix_solve::solve_cudss / solve_cudss_with_guess when _kspSet == 0.
+ * The KSP is reused while the matrix is unchanged and recreated when the
+ * application clears and refills it; the standalone driver calls it per rep.
  *
  * petsc_cudss_solve solves A x = b with a KSP previously set up by
  * setKspType_cudss.  It only handles the initial guess, KSPSolve and

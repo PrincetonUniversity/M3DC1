@@ -688,13 +688,15 @@ int m3dc1_matrix::setupParaMat() {
   // generic MATAIJ/MATAIJCUSPARSE resolve by communicator size:
   // seq variant on 1 rank, mpi variant otherwise
 #if defined(PETSC_USE_CUDSS) || defined(PETSC_USE_CUDSS_MG)
-  // -cudsssolve <id>: use the cuDSS block-Jacobi PCShell solver for this matrix
-  // -cudsssolve_mg <id>: use the cuDSS block-Jacobi PCShell solver for this matrix
+  // Selecting any cuDSS solve requires CUDA matrix storage.
   PetscInt cudss_id = -1;
   PetscInt cudss_mg_id = -1;
+  PetscBool cudss_all = PETSC_FALSE, cudss_mg_all = PETSC_FALSE;
   PetscOptionsGetInt(NULL, NULL, "-cudsssolve", &cudss_id, NULL);
   PetscOptionsGetInt(NULL, NULL, "-cudsssolve_mg", &cudss_mg_id, NULL);
-  if (cudss_id > 0 || cudss_mg_id > 0)
+  PetscOptionsGetBool(NULL, NULL, "-cudsssolve_all", &cudss_all, NULL);
+  PetscOptionsGetBool(NULL, NULL, "-cudsssolve_mg_all", &cudss_mg_all, NULL);
+  if (cudss_id > 0 || cudss_mg_id > 0 || cudss_all || cudss_mg_all)
   {
 	  ierr = MatSetType(_A, MATAIJCUSPARSE);
 	  CHKERRQ(ierr);
@@ -1491,18 +1493,27 @@ int matrix_solve::solve_with_guess(FieldID field_id, FieldID xVec_guess) {
 
 #ifdef PETSC_USE_CUDSS
 // solve using the cuDSS block-Jacobi PCShell (petsc_cudss_solve.c);
-// selected per matrix id via -cudsssolve <id> in the api dispatch
+// selected via -cudsssolve <id> or -cudsssolve_all in the API dispatch
 int matrix_solve::solve_cudss(FieldID field_id) {
+  if (!PCU_Comm_Self())
+    std::cout << "[M3DC1 INFO] solve_cudss matrix=" << mymatrix_id
+              << " field=" << field_id << std::endl;
   Vec x, b;
   int ierr;
   ierr = MatCreateVecs(_A, &x, &b); // inherits GPU type from _A
   CHKERRQ(ierr);
-  copyField2PetscVec_5(field_id, b, get_scalar_type());
+  ierr = copyField2PetscVec_5(field_id, b, get_scalar_type()); CHKERRQ(ierr);
   PetscCall(VecZeroEntries(x));
 
   int nplane;
   m3dc1_plane_getnum(&nplane);
 
+  // Clearing the matrix marks its KSP stale.  Rebuild the plane factors
+  // from the newly assembled values before the next cuDSS solve.
+  if (_kspSet > 1) {
+    ierr = KSPDestroy(&_ksp); CHKERRQ(ierr);
+    _kspSet = 0;
+  }
   if (_kspSet==0) {
     if (!PCU_Comm_Self())
       std::cout << "[M3DC1 INFO] " << __func__ << ": setKspType_cudss\n";
@@ -1524,7 +1535,7 @@ int matrix_solve::solve_cudss(FieldID field_id) {
   if (PCU_Comm_Self() == 0)
     std::cout << "\t-- # solver iterations " << its << std::endl;
 
-  copyPetscVec2Field(x, field_id, get_scalar_type());
+  ierr = copyPetscVec2Field(x, field_id, get_scalar_type()); CHKERRQ(ierr);
 
   ierr = VecDestroy(&b);
   CHKERRQ(ierr);
@@ -1536,16 +1547,25 @@ int matrix_solve::solve_cudss(FieldID field_id) {
 
 // cuDSS solve with non-zero initial guess
 int matrix_solve::solve_cudss_with_guess(FieldID field_id, FieldID xVec_guess) {
+  if (!PCU_Comm_Self())
+    std::cout << "[M3DC1 INFO] solve_cudss_with_guess matrix=" << mymatrix_id
+              << " field=" << field_id << std::endl;
   Vec x, b;
   int ierr;
   ierr = MatCreateVecs(_A, &x, &b);
   CHKERRQ(ierr);
-  copyField2PetscVec_5(field_id, b, get_scalar_type());
-  copyField2PetscVec_5(xVec_guess, x, get_scalar_type());
+  ierr = copyField2PetscVec_5(field_id, b, get_scalar_type()); CHKERRQ(ierr);
+  ierr = copyField2PetscVec_5(xVec_guess, x, get_scalar_type()); CHKERRQ(ierr);
 
   int nplane;
   m3dc1_plane_getnum(&nplane);
 
+  // Clearing the matrix marks its KSP stale.  Rebuild the plane factors
+  // from the newly assembled values before the next cuDSS solve.
+  if (_kspSet > 1) {
+    ierr = KSPDestroy(&_ksp); CHKERRQ(ierr);
+    _kspSet = 0;
+  }
   if (_kspSet==0) {
     if (!PCU_Comm_Self())
       std::cout << "[M3DC1 INFO] " << __func__ << ": setKspType_cudss\n";
@@ -1562,7 +1582,7 @@ int matrix_solve::solve_cudss_with_guess(FieldID field_id, FieldID xVec_guess) {
   if (PCU_Comm_Self() == 0)
     std::cout << "\t-- # solver iterations " << its << std::endl;
 
-  copyPetscVec2Field(x, field_id, get_scalar_type());
+  ierr = copyPetscVec2Field(x, field_id, get_scalar_type()); CHKERRQ(ierr);
 
   ierr = VecDestroy(&b);
   CHKERRQ(ierr);
@@ -1575,18 +1595,28 @@ int matrix_solve::solve_cudss_with_guess(FieldID field_id, FieldID xVec_guess) {
 
 #ifdef PETSC_USE_CUDSS_MG
 // MG variant: cuDSS block-Jacobi PCShell with -mg_devices N GPUs per plane
-// block (petsc_cudss_solve_mg.c); selected via -cudsssolve_mg in the api dispatch
+// block (petsc_cudss_solve_mg.c); selected by -cudsssolve_mg or
+// -cudsssolve_mg_all in the API dispatch
 int matrix_solve::solve_cudss_mg(FieldID field_id) {
+  if (!PCU_Comm_Self())
+    std::cout << "[M3DC1 INFO] solve_cudss_mg matrix=" << mymatrix_id
+              << " field=" << field_id << std::endl;
   Vec x, b;
   int ierr;
   ierr = MatCreateVecs(_A, &x, &b); // inherits GPU type from _A
   CHKERRQ(ierr);
-  copyField2PetscVec_5(field_id, b, get_scalar_type());
+  ierr = copyField2PetscVec_5(field_id, b, get_scalar_type()); CHKERRQ(ierr);
   PetscCall(VecZeroEntries(x));
 
   int nplane;
   m3dc1_plane_getnum(&nplane);
 
+  // Clearing the matrix marks its KSP stale.  Rebuild the plane factors
+  // from the newly assembled values before the next cuDSS solve.
+  if (_kspSet > 1) {
+    ierr = KSPDestroy(&_ksp); CHKERRQ(ierr);
+    _kspSet = 0;
+  }
   if (_kspSet==0) {
     if (!PCU_Comm_Self())
       std::cout << "[M3DC1 INFO] " << __func__ << ": setKspType_cudss_mg\n";
@@ -1608,7 +1638,7 @@ int matrix_solve::solve_cudss_mg(FieldID field_id) {
   if (PCU_Comm_Self() == 0)
     std::cout << "\t-- # solver iterations " << its << std::endl;
 
-  copyPetscVec2Field(x, field_id, get_scalar_type());
+  ierr = copyPetscVec2Field(x, field_id, get_scalar_type()); CHKERRQ(ierr);
 
   ierr = VecDestroy(&b);
   CHKERRQ(ierr);
@@ -1620,16 +1650,25 @@ int matrix_solve::solve_cudss_mg(FieldID field_id) {
 
 // MG-variant cuDSS solve with non-zero initial guess
 int matrix_solve::solve_cudss_mg_with_guess(FieldID field_id, FieldID xVec_guess) {
+  if (!PCU_Comm_Self())
+    std::cout << "[M3DC1 INFO] solve_cudss_mg_with_guess matrix=" << mymatrix_id
+              << " field=" << field_id << std::endl;
   Vec x, b;
   int ierr;
   ierr = MatCreateVecs(_A, &x, &b);
   CHKERRQ(ierr);
-  copyField2PetscVec_5(field_id, b, get_scalar_type());
-  copyField2PetscVec_5(xVec_guess, x, get_scalar_type());
+  ierr = copyField2PetscVec_5(field_id, b, get_scalar_type()); CHKERRQ(ierr);
+  ierr = copyField2PetscVec_5(xVec_guess, x, get_scalar_type()); CHKERRQ(ierr);
 
   int nplane;
   m3dc1_plane_getnum(&nplane);
 
+  // Clearing the matrix marks its KSP stale.  Rebuild the plane factors
+  // from the newly assembled values before the next cuDSS solve.
+  if (_kspSet > 1) {
+    ierr = KSPDestroy(&_ksp); CHKERRQ(ierr);
+    _kspSet = 0;
+  }
   if (_kspSet==0) {
     if (!PCU_Comm_Self())
       std::cout << "[M3DC1 INFO] " << __func__ << ": setKspType_cudss_mg\n";
@@ -1646,7 +1685,7 @@ int matrix_solve::solve_cudss_mg_with_guess(FieldID field_id, FieldID xVec_guess
   if (PCU_Comm_Self() == 0)
     std::cout << "\t-- # solver iterations " << its << std::endl;
 
-  copyPetscVec2Field(x, field_id, get_scalar_type());
+  ierr = copyPetscVec2Field(x, field_id, get_scalar_type()); CHKERRQ(ierr);
 
   ierr = VecDestroy(&b);
   CHKERRQ(ierr);

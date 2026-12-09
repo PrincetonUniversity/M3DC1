@@ -6,6 +6,17 @@ per-block sub-solve is a **cuDSS LU** factorization. The matrix is block-structu
 toroidal plane; each plane's diagonal block is factored by cuDSS on the GPU(s) that own
 it, and the off-plane coupling is handled by the outer Krylov iteration.
 
+In the M3D-C1 application, pass `-cudsssolve_all` to use the cuDSS
+plane-block preconditioner for every matrix solve. `-cudsssolve <id>` retains
+the single-matrix selection. For builds using the single-process multi-GPU
+variant, the corresponding options are `-cudsssolve_mg_all` and
+`-cudsssolve_mg <id>`. When both variants are selected for the same matrix,
+the regular cuDSS path takes precedence. These switches do not change matrix
+multiplication operations. Matrix distributions must satisfy the plane
+layout requirements below; the outer Krylov solve still handles coupling
+between planes. The plane factors are recreated after a matrix is cleared and
+refilled.
+
 `run_config_b.sbatch` is the reference for every invocation - Slurm header, modules,
 `LD_LIBRARY_PATH`, `srun` line and PETSc options.
 

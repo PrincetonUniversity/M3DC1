@@ -239,7 +239,8 @@ string(STRIP "${M3DC1_RELEASE_VERSION}" M3DC1_RELEASE_VERSION)
 
 add_library(m3dc1_library ${M3DC1_LIBRARY_SOURCES})
 
-target_include_directories(m3dc1_library PRIVATE ${FFTW3_INCLUDE_DIR})
+target_include_directories(m3dc1_library PRIVATE
+  $<$<COMPILE_LANGUAGE:C>:${FFTW3_INCLUDE_DIR}>)
 target_link_libraries(m3dc1_library PUBLIC
   m3dc1::scorec
   MPI::MPI_Fortran
@@ -318,6 +319,9 @@ target_compile_options(m3dc1_library PUBLIC
   $<$<COMPILE_LANG_AND_ID:Fortran,IntelLLVM>:-fpp>
   $<$<COMPILE_LANG_AND_ID:Fortran,IntelLLVM>:-r8>
 
+  # NVHPC
+  $<$<COMPILE_LANG_AND_ID:Fortran,NVHPC>:-r8>
+
   # LLVM Flang
   $<$<COMPILE_LANG_AND_ID:Fortran,LLVMFlang>:-cpp>
   $<$<COMPILE_LANG_AND_ID:Fortran,LLVMFlang>:-fdefault-real-8>
@@ -354,6 +358,7 @@ if(M3DC1_ENABLE_PARTICLE)
 endif()
 
 add_executable(${M3DC1_MAIN_NAME} $<TARGET_OBJECTS:m3dc1_library>)
+set_property(TARGET ${M3DC1_MAIN_NAME} PROPERTY LINKER_LANGUAGE Fortran)
 target_link_libraries(${M3DC1_MAIN_NAME} PRIVATE m3dc1_library)
 
 add_custom_target(m3dc1 ALL
@@ -363,6 +368,7 @@ add_custom_target(m3dc1 ALL
   COMMENT "Creating symlink: m3dc1 -> ${M3DC1_MAIN_NAME}")
 
 add_executable(a2cc a2cc.f90)
+set_property(TARGET a2cc PROPERTY LINKER_LANGUAGE Fortran)
 target_link_libraries(a2cc PUBLIC m3dc1_library)
 
 add_executable(mackenbach_profiles mackenbach_profiles.f90)
@@ -370,6 +376,7 @@ add_executable(mackenbach_profiles mackenbach_profiles.f90)
 # add_executable(kprad kprad.f90 kprad_test.f90)
 
 add_executable(test_region test_region.f90)
+set_property(TARGET test_region PROPERTY LINKER_LANGUAGE Fortran)
 target_link_libraries(test_region PUBLIC m3dc1_library)
 
 

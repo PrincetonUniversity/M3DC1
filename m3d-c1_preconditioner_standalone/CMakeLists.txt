@@ -18,7 +18,10 @@ endif()
 
 find_package(CUDAToolkit REQUIRED)
 find_package(MPI REQUIRED COMPONENTS C)
-find_package(cudss 0.8 CONFIG REQUIRED)
+find_package(cudss CONFIG REQUIRED)
+if(cudss_VERSION VERSION_LESS 0.8)
+  message(FATAL_ERROR "cuDSS 0.8 or newer is required; found ${cudss_VERSION}")
+endif()
 find_package(NCCL MODULE REQUIRED)
 
 function(add_cudss_solver target source)

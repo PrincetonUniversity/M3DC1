@@ -41,7 +41,7 @@
  *                       the library entry point petsc_cudss_solve() that
  *                       m3dc1_scorec calls per timestep.
  *   -cudss_comm_lib <f> cuDSS comm-layer .so; MGMN (Config A) only.  Defaults
- *                       to ${CUDSS_DIR:-deps/cudss}/lib/libcudss_commlayer_nccl.so.0,
+ *                       to ${CUDSS_DIR:-deps/cudss}/lib/libcudss_commlayer_nccl.so,
  *                       i.e. the vendored NCCL layer.  For the cray-mpich shim
  *                       instead: CUDSS_COMM_BACKEND=mpi with
  *                       -cudss_comm_lib bin/libcudss_commlayer_craympi.so.
@@ -488,7 +488,7 @@ PetscErrorCode setKspType_cudss(Mat A, PetscInt nplanes, KSP *out_ksp)
     PetscCall(PetscOptionsGetString(NULL, NULL, "-cudss_comm_lib", comm_lib, sizeof(comm_lib), &has_comm_lib));
     if (!has_comm_lib) {
         const char *cudss_dir = getenv("CUDSS_DIR");
-        snprintf(comm_lib, sizeof(comm_lib), "%s/lib/libcudss_commlayer_nccl.so.0",
+        snprintf(comm_lib, sizeof(comm_lib), "%s/lib/libcudss_commlayer_nccl.so",
                  (cudss_dir && cudss_dir[0]) ? cudss_dir : "deps/cudss");
     }
 
@@ -611,6 +611,8 @@ PetscErrorCode petsc_cudss_solve(KSP ksp, Mat A, Vec b, Vec *x,
 
     PetscPrintf(comm, "  cuDSS solve: reason %d, iterations %d, KSP ||r|| %.6e, %.3f s\n",
                 reason, (int)its, rnorm, t1 - t0);
+    PetscCheck(reason > 0, comm, PETSC_ERR_NOT_CONVERGED,
+               "cuDSS-preconditioned KSP did not converge (reason %d)", (int)reason);
 
     {   /* cuDSS preconditioner-apply timing (max across ranks; cumulative
          * over the KSP's lifetime, since the block persists in the PCShell) */
