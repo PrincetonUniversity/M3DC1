@@ -47,6 +47,22 @@ option(ENABLE_CUDSS "Enable the cuDSS block-Jacobi solver" OFF)
 option(ENABLE_CUDSS_MG "Enable the single-process multi-GPU cuDSS solver" OFF)
 if(ENABLE_CUDSS OR ENABLE_CUDSS_MG)
   enable_language(CUDA)
+  # The upstream standalone project requests cuDSS 0.8. Its package version
+  # file rejects newer major versions even though the application supports 1.x.
+  # Keep that project unchanged and adapt package discovery for this build.
+  find_package(cudss CONFIG REQUIRED)
+  if(cudss_VERSION VERSION_GREATER_EQUAL "1.0")
+    set(_cudss_compat_dir "${CMAKE_CURRENT_BINARY_DIR}/cudss-compat")
+    file(MAKE_DIRECTORY "${_cudss_compat_dir}")
+    file(WRITE "${_cudss_compat_dir}/cudss-config.cmake"
+      "set(cudss_VERSION \"${cudss_VERSION}\")\n")
+    file(WRITE "${_cudss_compat_dir}/cudss-config-version.cmake"
+      "set(PACKAGE_VERSION \"${cudss_VERSION}\")\n"
+      "if(NOT PACKAGE_FIND_VERSION VERSION_GREATER PACKAGE_VERSION)\n"
+      "  set(PACKAGE_VERSION_COMPATIBLE TRUE)\n"
+      "endif()\n")
+    set(cudss_DIR "${_cudss_compat_dir}")
+  endif()
   add_subdirectory(m3d-c1_preconditioner_standalone)
 endif()
 
