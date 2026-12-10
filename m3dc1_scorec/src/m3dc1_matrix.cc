@@ -712,9 +712,7 @@ int m3dc1_matrix::setupParaMat() {
   PetscBool cudss_all = PETSC_FALSE, cudss_mg_all = PETSC_FALSE;
   PetscOptionsGetInt(NULL, NULL, "-cudsssolve", &cudss_id, NULL);
   PetscOptionsGetInt(NULL, NULL, "-cudsssolve_mg", &cudss_mg_id, NULL);
-  PetscOptionsGetBool(NULL, NULL, "-cudsssolve_all", &cudss_all, NULL);
-  PetscOptionsGetBool(NULL, NULL, "-cudsssolve_mg_all", &cudss_mg_all, NULL);
-  if (cudss_id > 0 || cudss_mg_id > 0 || cudss_all || cudss_mg_all)
+  if (cudss_id > 0 || cudss_mg_id > 0)
   {
 	  ierr = MatSetType(_A, MATAIJCUSPARSE);
 	  CHKERRQ(ierr);
@@ -1511,7 +1509,6 @@ int matrix_solve::solve_with_guess(FieldID field_id, FieldID xVec_guess) {
 
 #ifdef PETSC_USE_CUDSS
 // solve using the cuDSS block-Jacobi PCShell (petsc_cudss_solve.c);
-// selected via -cudsssolve <id> or -cudsssolve_all in the API dispatch
 int matrix_solve::solve_cudss(FieldID field_id) {
   if (!PCU_Comm_Self())
     std::cout << "[M3DC1 INFO] solve_cudss matrix=" << mymatrix_id
@@ -1526,12 +1523,6 @@ int matrix_solve::solve_cudss(FieldID field_id) {
   int nplane;
   m3dc1_plane_getnum(&nplane);
 
-  // Clearing the matrix marks its KSP stale.  Rebuild the plane factors
-  // from the newly assembled values before the next cuDSS solve.
-  if (_kspSet > 1) {
-    ierr = KSPDestroy(&_ksp); CHKERRQ(ierr);
-    _kspSet = 0;
-  }
   if (_kspSet==0) {
     if (!PCU_Comm_Self())
       std::cout << "[M3DC1 INFO] " << __func__ << ": setKspType_cudss\n";
@@ -1580,12 +1571,6 @@ int matrix_solve::solve_cudss_with_guess(FieldID field_id, FieldID xVec_guess) {
   int nplane;
   m3dc1_plane_getnum(&nplane);
 
-  // Clearing the matrix marks its KSP stale.  Rebuild the plane factors
-  // from the newly assembled values before the next cuDSS solve.
-  if (_kspSet > 1) {
-    ierr = KSPDestroy(&_ksp); CHKERRQ(ierr);
-    _kspSet = 0;
-  }
   if (_kspSet==0) {
     if (!PCU_Comm_Self())
       std::cout << "[M3DC1 INFO] " << __func__ << ": setKspType_cudss\n";
@@ -1633,12 +1618,6 @@ int matrix_solve::solve_cudss_mg(FieldID field_id) {
   int nplane;
   m3dc1_plane_getnum(&nplane);
 
-  // Clearing the matrix marks its KSP stale.  Rebuild the plane factors
-  // from the newly assembled values before the next cuDSS solve.
-  if (_kspSet > 1) {
-    ierr = KSPDestroy(&_ksp); CHKERRQ(ierr);
-    _kspSet = 0;
-  }
   if (_kspSet==0) {
     if (!PCU_Comm_Self())
       std::cout << "[M3DC1 INFO] " << __func__ << ": setKspType_cudss_mg\n";
@@ -1687,12 +1666,6 @@ int matrix_solve::solve_cudss_mg_with_guess(FieldID field_id, FieldID xVec_guess
   int nplane;
   m3dc1_plane_getnum(&nplane);
 
-  // Clearing the matrix marks its KSP stale.  Rebuild the plane factors
-  // from the newly assembled values before the next cuDSS solve.
-  if (_kspSet > 1) {
-    ierr = KSPDestroy(&_ksp); CHKERRQ(ierr);
-    _kspSet = 0;
-  }
   if (_kspSet==0) {
     if (!PCU_Comm_Self())
       std::cout << "[M3DC1 INFO] " << __func__ << ": setKspType_cudss_mg\n";

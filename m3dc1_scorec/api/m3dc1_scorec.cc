@@ -3877,10 +3877,8 @@ int m3dc1_matrix_solve(int* matrix_id, FieldID* rhs_sol) //solveSysEqu_
 #ifdef PETSC_USE_CUDSS
   // -cudsssolve <id>: use the cuDSS block-Jacobi PCShell solver for this matrix
   PetscInt cudss_id = -1;
-  PetscBool cudss_all = PETSC_FALSE;
   PetscOptionsGetInt(NULL, NULL, "-cudsssolve", &cudss_id, NULL);
-  PetscOptionsGetBool(NULL, NULL, "-cudsssolve_all", &cudss_all, NULL);
-  if (cudss_all || *matrix_id == cudss_id)
+  if (cudss_id > 0)
   {
     PetscCallAbort(PETSC_COMM_WORLD, (dynamic_cast<matrix_solve*>(mat))->solve_cudss(*rhs_sol));
   } else {
@@ -3888,10 +3886,8 @@ int m3dc1_matrix_solve(int* matrix_id, FieldID* rhs_sol) //solveSysEqu_
 #ifdef PETSC_USE_CUDSS_MG
   // -cudsssolve_mg <id>: MG variant (-mg_devices N GPUs per plane block)
   PetscInt cudss_mg_id = -1;
-  PetscBool cudss_mg_all = PETSC_FALSE;
   PetscOptionsGetInt(NULL, NULL, "-cudsssolve_mg", &cudss_mg_id, NULL);
-  PetscOptionsGetBool(NULL, NULL, "-cudsssolve_mg_all", &cudss_mg_all, NULL);
-  if (cudss_mg_all || *matrix_id == cudss_mg_id)
+  if (cudss_mg_id > 0)
   {
     PetscCallAbort(PETSC_COMM_WORLD, (dynamic_cast<matrix_solve*>(mat))->solve_cudss_mg(*rhs_sol));
   } else {
@@ -3934,10 +3930,8 @@ void m3dc1_matrix_solve_with_guess(int* matrix_id, FieldID* rhs_sol, FieldID* xV
 #ifdef PETSC_USE_CUDSS
   // -cudsssolve <id>: use the cuDSS block-Jacobi PCShell solver for this matrix
   PetscInt cudss_id = -1;
-  PetscBool cudss_all = PETSC_FALSE;
   PetscOptionsGetInt(NULL, NULL, "-cudsssolve", &cudss_id, NULL);
-  PetscOptionsGetBool(NULL, NULL, "-cudsssolve_all", &cudss_all, NULL);
-  if (cudss_all || *matrix_id == cudss_id)
+  if (cudss_id > 0)
   {
     PetscCallAbort(PETSC_COMM_WORLD, (dynamic_cast<matrix_solve*>(mat))->solve_cudss_with_guess(*rhs_sol, *xVec_guess));
   } else {
@@ -3945,10 +3939,8 @@ void m3dc1_matrix_solve_with_guess(int* matrix_id, FieldID* rhs_sol, FieldID* xV
 #ifdef PETSC_USE_CUDSS_MG
   // -cudsssolve_mg <id>: MG variant (-mg_devices N GPUs per plane block)
   PetscInt cudss_mg_id = -1;
-  PetscBool cudss_mg_all = PETSC_FALSE;
   PetscOptionsGetInt(NULL, NULL, "-cudsssolve_mg", &cudss_mg_id, NULL);
-  PetscOptionsGetBool(NULL, NULL, "-cudsssolve_mg_all", &cudss_mg_all, NULL);
-  if (cudss_mg_all || *matrix_id == cudss_mg_id)
+  if (cudss_mg_id > 0)
   {
     PetscCallAbort(PETSC_COMM_WORLD, (dynamic_cast<matrix_solve*>(mat))->solve_cudss_mg_with_guess(*rhs_sol, *xVec_guess));
   } else {
