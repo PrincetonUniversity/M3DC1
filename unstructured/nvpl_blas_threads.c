@@ -1,3 +1,5 @@
+/* ! Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. */
+
 /* NVPL is optional. When its OpenMP library is preloaded, these weak symbols
  * resolve to NVPL's threading control and the OpenMP runtime. */
 extern void nvpl_blas_set_num_threads(int) __attribute__((weak));

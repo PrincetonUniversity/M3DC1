@@ -1,3 +1,5 @@
+! Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+
 ! Per-rank OpenMP policy and optional NVPL thread control.
 module m3dc1_thread_config
 #ifdef _OPENMP

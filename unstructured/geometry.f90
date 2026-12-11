@@ -1,3 +1,5 @@
+! Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+
 ! This module provides routines for defining the stellarator geometry,
 ! specifically, the logical to physical coordinate transformation.
 module geometry

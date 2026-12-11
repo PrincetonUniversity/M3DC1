@@ -1,3 +1,5 @@
+! Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+
 Program Reducedquintic
 
 !   Ref:  [1] Strang and Fix, An Analysis of the Finite Element Method, page 83

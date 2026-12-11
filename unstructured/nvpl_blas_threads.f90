@@ -1,3 +1,5 @@
+! Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+
 ! Keep the NVPL threading calls optional for builds that do not use NVPL.
 subroutine nvpl_blas_set_num_threads(nthreads)
   use iso_c_binding, only: c_int

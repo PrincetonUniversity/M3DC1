@@ -1,3 +1,5 @@
+/* ! Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. */
+
 #ifdef M3DC1_ENABLE_NVTX
 #include <nvtx3/nvToolsExt.h>
 #endif

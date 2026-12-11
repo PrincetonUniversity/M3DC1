@@ -1,3 +1,5 @@
+! Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+
 #ifdef USECOMPLEX
 #define CONJUGATE(x) conjg(x)
 #else

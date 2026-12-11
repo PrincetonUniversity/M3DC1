@@ -1,3 +1,5 @@
+! Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+
 ! This module sets up initial conditions using VMEC data
 module init_vmec 
   use mesh_mod

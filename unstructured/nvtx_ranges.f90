@@ -1,3 +1,5 @@
+! Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+
 module nvtx_ranges
   use iso_c_binding, only: c_char, c_null_char
   implicit none
