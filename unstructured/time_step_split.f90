@@ -802,6 +802,9 @@ subroutine step_split(calc_matrices)
   use auxiliary_fields
   use m3dc1_vel_prof
   use hypervisc
+#ifdef USEPARTICLES
+  use particles, only: set_parallel_velocity
+#endif
 
   implicit none
 
@@ -920,6 +923,23 @@ call PetscLogStagePop(jer)
      call apply_hyperv(u_v, vz_v, chi_v)
   end if
   
+#ifdef USEPARTICLES
+  if(kinetic.eq.0 .or. &
+       (kinetic_thermal_ion.eq.1 .and. db.ne.0. .and. particle_couple.ge.0)) then
+     ! Export only velocity: a full import would also advance runaways again.
+     u_field(1) = u_v
+     if(numvar.ge.2) vz_field(1) = vz_v
+     if(numvar.ge.3) chi_field(1) = chi_v
+     if(myrank.eq.0 .and. iprint.ge.2) &
+          print *, 'Applying parallel velocity correction after split velocity solve'
+     call set_parallel_velocity
+     ! Import the corrected velocity before the density and pressure solves.
+     u_v = u_field(1)
+     if(numvar.ge.2) vz_v = vz_field(1)
+     if(numvar.ge.3) chi_v = chi_field(1)
+  endif
+#endif
+
   ! Advance Density
   ! ===============
   if(idens.eq.1) then

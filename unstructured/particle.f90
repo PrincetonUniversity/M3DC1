@@ -2334,9 +2334,6 @@ subroutine particle_step(pdt)
    integer :: isubcycle
 
    call mpi_barrier(mpi_comm_world, ierr)
-   if (kinetic_thermal_ion.eq.1) then
-      call set_parallel_velocity
-   endif
    call filter_fields
    call calculate_electric_fields(linear)
    do isubcycle=1,particle_subcycles

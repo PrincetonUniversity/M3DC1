@@ -206,6 +206,10 @@ subroutine onestep
 #ifdef USEPARTICLES
  if(kinetic.eq.0) then
     if (nplanes.gt.1) call filter_fields
+ endif
+ ! Split steps already corrected velocity before density and pressure.
+ if(isplitstep.eq.0 .and. (kinetic.eq.0 .or. &
+      (kinetic_thermal_ion.eq.1 .and. db.ne.0. .and. particle_couple.ge.0))) then
     call set_parallel_velocity
  endif
 #endif
