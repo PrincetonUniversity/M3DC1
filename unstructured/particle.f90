@@ -5150,8 +5150,9 @@ subroutine set_density(full_update)
       call define_fields(itri, FIELD_PSI+FIELD_P+FIELD_N+FIELD_NI+FIELD_KIN, 1, 0)
       ! temp79a = p179(:,OP_1) + 0.1*dt*deni79(:,OP_1)*te079(:,OP_1)*2 &
       !   -0.1*dt*n179(:,OP_1)*te079(:,OP_1)*2
-      temp79a = n179(:,OP_1) + 0.9*(deni79(:,OP_1)+denf79(:,OP_1)) &
-        -0.9*n179(:,OP_1)
+      ! Fully synchronize to kinetic ion charge density in main-ion units.
+      temp79a = deni79(:,OP_1) &
+        + (fast_ion_z/z_ion)*denf79(:,OP_1)
       !where (real(rhof79(:,OP_1))>0.5)
       !    !temp79a(:)=-temp79b(:)
       !    temp79a(:)=n179(:,OP_1)
