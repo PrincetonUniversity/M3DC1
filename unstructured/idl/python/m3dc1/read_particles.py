@@ -278,8 +278,19 @@ def _read_particles_once(
 
         if isinstance(rows, slice):
             selected = np.asarray(source[:, unique_columns])
-        else:
+        elif rows.size < 4096:
             selected = np.asarray(source[rows, :])[:, unique_columns]
+        else:
+            # Large HDF5 fancy-index selections can spend far more time
+            # building the selection than reading it. Read contiguous blocks
+            # and select the same uniform marker rows in memory instead.
+            selected = np.empty((rows.size, len(unique_columns)), dtype=source.dtype)
+            for start in range(0, rows.size, 16_384):
+                stop = min(start + 16_384, rows.size)
+                block_rows = rows[start:stop]
+                first = int(block_rows[0])
+                block = np.asarray(source[first : int(block_rows[-1]) + 1, :])
+                selected[start:stop] = block[np.ix_(block_rows - first, unique_columns)]
         time = float(h5f.attrs["time"]) if "time" in h5f.attrs else None
         velocity_dims = (
             int(h5f.attrs["velocity space dims"])
@@ -377,6 +388,14 @@ def _read_particles_once(
     if need_bmag:
         r = raw_data[PARTICLE_COLUMNS["r"]][mask]
         z = raw_data[PARTICLE_COLUMNS["z"]][mask]
+        # In a linear simulation the evolved fields are perturbations whose
+        # amplitude can grow arbitrarily; they must not be added to the
+        # equilibrium field when converting particle invariants to physical
+        # energy, pitch, or mu*B0/E.  Nonlinear simulations continue to use
+        # the total field at the requested time slice.
+        linear_simulation = int(round(float(
+            read_parameter("linear", filename=field_filename)
+        ))) == 1
         field_values = _field_values_at_markers(
             r,
             z,
@@ -384,6 +403,7 @@ def _read_particles_once(
             timeslices=slice_idx,
             field_points=int(field_points),
             field_phi=float(field_phi),
+            equilibrium=linear_simulation,
         )
         bmag = field_values["bmag"]
         derived_data["bmag"] = bmag

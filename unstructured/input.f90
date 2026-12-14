@@ -1317,6 +1317,10 @@ subroutine set_defaults
        "Toroidal mode number to be filtered", particle_grp)
   call add_var_double("smooth_par", smooth_par, 1.e-8, &
        "Smoothing factor for particle pressure", particle_grp)
+  call add_var_double("smooth_par_subtract", smooth_par_subtract, 0., &
+       "Initial kinetic ion pressure subtraction smoothing coefficient", particle_grp)
+  call add_var_double("smooth_par_subtract_parallel", smooth_par_subtract_parallel, 1.e4, &
+       "Parallel smoothing coefficient (length^2) for marker pressure subtracted from equilibrium", particle_grp)
   call add_var_double("smooth_dens_parallel", smooth_dens_parallel, 0., &
        "Smoothing factor for electron density in parallel direction, used for calculating parallel electric field", particle_grp)
 #endif

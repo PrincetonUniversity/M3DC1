@@ -33,7 +33,7 @@ set(M3DC1_LIBRARY_SOURCES
   fftw_fortran.c
   geometry.f90
   get_pc_skip_count.f90
-  gsl_wrapper.c
+  math_wrapper.c
   gradshafranov.f90
   gyroviscosity.f90
   harned_mikic.f90
@@ -220,16 +220,12 @@ endif()
 
 find_package(MPI REQUIRED)
 find_package(HDF5 COMPONENTS Fortran HL REQUIRED)
-find_package(GSL REQUIRED)
 find_package(LAPACK REQUIRED)
 find_path(FFTW3_INCLUDE_DIR NAMES fftw3.h REQUIRED)
 find_library(FFTW3_LIBRARY NAMES fftw3 REQUIRED)
 
 if(M3DC1_ENABLE_ST)
-  find_library(NETCDF_C_LIBRARY NAMES netcdf
-    HINTS ${NetCDF_ROOT}
-    PATH_SUFFIXES lib lib64
-    REQUIRED)
+  find_package(NetCDF REQUIRED MODULE COMPONENTS Fortran)
 endif()
 
 if(PETSC_VERSION MATCHES "^([0-9]+)\\.([0-9]+)")
@@ -250,14 +246,11 @@ target_link_libraries(m3dc1_library PUBLIC
   PETSc::PETSc
   hdf5::hdf5_fortran
   hdf5::hdf5_hl_fortran
-  GSL::gsl
   LAPACK::LAPACK
   ${FFTW3_LIBRARY}
 )
 if(M3DC1_ENABLE_ST)
-  target_link_libraries(m3dc1_library PUBLIC
-    ${NETCDF_C_LIBRARY}
-  )
+  target_link_libraries(m3dc1_library PRIVATE NetCDF::Fortran)
 endif()
 if(M3DC1_ENABLE_ADAS)
   target_link_libraries(m3dc1_library PRIVATE openadas_reader)

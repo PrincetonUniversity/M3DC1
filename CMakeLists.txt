@@ -34,7 +34,7 @@ message(STATUS "Configuring to build on: ${HOST}")
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/cmake"
                               "${CMAKE_CURRENT_LIST_DIR}/m3dc1_scorec/cmake")
-find_package(PETSc REQUIRED)
+find_package(PETSc MODULE REQUIRED)
 
 # Automatically set exe linker flags from PETSc pkg-config data.
 # Construct -L<dir> flags from PETSC_LIBRARY_DIRS.
@@ -53,6 +53,13 @@ if(SCOREC_VERSION VERSION_GREATER_EQUAL 3)
     "SCOREC core ${SCOREC_VERSION} found at ${SCOREC_DIR}, but M3D-C1 needs core 2.2.x "
     "(>= 2.2.8, < 3.0): core 3.0 changed the PCU API used by m3dc1_scorec. "
     "Point SCOREC_DIR or CMAKE_PREFIX_PATH at a core 2.2.x install.")
+endif()
+
+option(ENABLE_CUDSS "Enable the cuDSS block-Jacobi solver" OFF)
+option(ENABLE_CUDSS_MG "Enable the single-process multi-GPU cuDSS solver" OFF)
+if(ENABLE_CUDSS OR ENABLE_CUDSS_MG)
+  enable_language(CUDA)
+  add_subdirectory(m3d-c1_preconditioner_standalone)
 endif()
 
 add_subdirectory(m3dc1_scorec)
