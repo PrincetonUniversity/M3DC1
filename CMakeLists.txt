@@ -47,13 +47,8 @@ if(PETSC_LDFLAGS_OTHER)
   set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} ${PETSC_LDFLAGS_OTHER}")
 endif()
 
-find_package(SCOREC 2.2.8 CONFIG REQUIRED)
-if(SCOREC_VERSION VERSION_GREATER_EQUAL 3)
-  message(FATAL_ERROR
-    "SCOREC core ${SCOREC_VERSION} found at ${SCOREC_DIR}, but M3D-C1 needs core 2.2.x "
-    "(>= 2.2.8, < 3.0): core 3.0 changed the PCU API used by m3dc1_scorec. "
-    "Point SCOREC_DIR or CMAKE_PREFIX_PATH at a core 2.2.x install.")
-endif()
+# SCOREC core 3.0 changed the PCU API used by m3dc1_scorec
+find_package(SCOREC 2.2.8...<3.0.0 CONFIG REQUIRED)
 
 option(ENABLE_CUDSS "Enable the cuDSS block-Jacobi solver" OFF)
 option(ENABLE_CUDSS_MG "Enable the single-process multi-GPU cuDSS solver" OFF)
