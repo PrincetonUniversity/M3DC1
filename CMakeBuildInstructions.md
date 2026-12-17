@@ -14,7 +14,7 @@ The essential build options are `M3DC1_ENABLE_3D`, `M3DC1_ENABLE_COMPLEX`, `M3DC
 - GSL
 - FFTW
 - NetCDF-C (with MPI support)
-- PUMI (>= 2.2.8, with Zoltan)
+- PUMI / SCOREC core 2.2.x (>= 2.2.8 and < 3.0, with Zoltan).
 - PETSc (>= 3.19, with MUMPS and SuperLU_DIST; add `+complex` for complex number support)
 
 ---
@@ -34,7 +34,7 @@ spack:
   - gsl %gcc@14.2.0
   - fftw %gcc@14.2.0
   - netcdf-c+mpi %gcc@14.2.0
-  - pumi@2.2.8+zoltan ^zoltan+parmetis %gcc@14.2.0
+  - pumi@2.2.8:2.2+zoltan ^zoltan+parmetis %gcc@14.2.0
   - petsc ~hypre+mumps+superlu-dist %gcc@14.2.0
   # Use petsc +complex if complex number support is needed
 ```

@@ -372,6 +372,8 @@ add_executable(mackenbach_profiles mackenbach_profiles.f90)
 add_executable(test_region test_region.f90)
 target_link_libraries(test_region PUBLIC m3dc1_library)
 
+set_target_properties(${M3DC1_MAIN_NAME} a2cc test_region PROPERTIES LINKER_LANGUAGE Fortran)
+
 
 if(M3DC1_ENABLE_PSPLINE)
   find_package(PSPLINE REQUIRED)

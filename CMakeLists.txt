@@ -8,6 +8,10 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "Choose the type of build." FORCE)
 endif()
 
+if(NOT DEFINED CMAKE_INSTALL_RPATH_USE_LINK_PATH)
+  set(CMAKE_INSTALL_RPATH_USE_LINK_PATH ON)
+endif()
+
 option(M3DC1_ENABLE_OPENMP "Enable OpenMP support" OFF)
 if(M3DC1_ENABLE_OPENMP)
   find_package(OpenMP REQUIRED COMPONENTS Fortran)
@@ -42,6 +46,9 @@ endif()
 if(PETSC_LDFLAGS_OTHER)
   set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} ${PETSC_LDFLAGS_OTHER}")
 endif()
+
+# SCOREC core 3.0 changed the PCU API used by m3dc1_scorec
+find_package(SCOREC 2.2.8...<3.0.0 CONFIG REQUIRED)
 
 option(ENABLE_CUDSS "Enable the cuDSS block-Jacobi solver" OFF)
 option(ENABLE_CUDSS_MG "Enable the single-process multi-GPU cuDSS solver" OFF)

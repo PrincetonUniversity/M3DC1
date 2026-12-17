@@ -2979,7 +2979,8 @@ end subroutine calculate_bh
 ! output: i1ck, i1sk
 ! eq 10
 subroutine ke_I1(NMAX, k, N, i1ck, i1sk)
-  use basic, ONLY: myrank, itor, ifull_torus, nperiods
+  use basic, ONLY: myrank, itor
+  use physical_mesh, ONLY: ifull_torus, nperiods
   use math
   use mesh_mod
   implicit none
@@ -3042,7 +3043,8 @@ end subroutine ke_I1
 ! output: i2ck, i2sk
 ! eq 10
 subroutine ke_I2(NMAX, k, N, i2ck, i2sk)
-  use basic, ONLY: myrank, itor, ifull_torus, nperiods
+  use basic, ONLY: myrank, itor
+  use physical_mesh, ONLY: ifull_torus, nperiods
   use math
   use mesh_mod
   implicit none
