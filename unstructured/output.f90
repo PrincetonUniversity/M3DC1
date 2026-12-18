@@ -287,6 +287,9 @@ subroutine hdf5_write_parameters(error)
   call write_real_attr(root_id, "amupar"     , amupar,     error)
   call write_real_attr(root_id, "etar"       , etar,       error)
   call write_real_attr(root_id, "eta0"       , eta0,       error)
+  call write_real_attr(root_id, "gamma_re"   , gamma_re,   error)
+  call write_real_attr(root_id, "xi_re"      , xi_re,   error)
+  call write_int_attr (root_id, "ra_characteristics", ra_characteristics, error)
   call write_real_attr(root_id, "kappar"     , kappar,     error)
   call write_real_attr(root_id, "kappa0"     , kappa0,     error)
   call write_real_attr(root_id, "kappat"     , kappat,     error)
@@ -1021,6 +1024,7 @@ subroutine output_fields(time_group_id, equilibrium, error)
   use auxiliary_fields
   use transport_coefficients
   use kprad_m3dc1
+  use runaway_advection, only: nreoB_field
 
   implicit none
 
@@ -1290,6 +1294,10 @@ subroutine output_fields(time_group_id, equilibrium, error)
 
   if(irunaway.ne.0) then
      call write_field(group_id, "nre", nre_field(ilin), nelms, error)
+     ! Fresh equilibrium output precedes runaway-advection initialization.
+     if(associated(nreoB_field(ilin)%vec)) then
+     call write_field(group_id, "nreoB", nreoB_field(ilin), nelms, error)
+     endif
   end if
 
   if(iwrite_aux_vars.eq.1) then 
