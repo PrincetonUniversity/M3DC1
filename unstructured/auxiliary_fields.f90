@@ -1276,6 +1276,8 @@ subroutine calculate_auxiliary_fields(ilin)
      call define_element_quadrature(itri, int_pts_aux, 5)
      call define_fields(itri, def_fields, 1, 0)
 
+     call get_zone(itri, izone)
+
      ! electric_field
      call electric_field_r(ilin,temp79a,izone)
      dofs = intx2(mu79(:,:,OP_1),temp79a)
