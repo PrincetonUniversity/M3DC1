@@ -436,7 +436,12 @@ subroutine set_defaults
   call add_var_double("rjra", rjra, 1., "", model_grp)
   call add_var_int("ra_characteristics", ra_characteristics, 0, &
        "1: Use the method of characteristics to advance the RE advection equation", model_grp)
-  call add_var_double("bzsign", bzsign, 0., "", model_grp)
+  call add_var_double("gamma_re", gamma_re, 1., &
+       "RE Lorentz factor (>=1); values >1 require ra_characteristics=1", model_grp)
+  call add_var_double("xi_re", xi_re, sqrt(0.9999d0), &
+       "RE pitch |v_parallel|/v, 0..1; xi2_re=xi_re**2; direction follows bzsign", model_grp)
+  call add_var_double("bzsign", bzsign, 0., &
+       "Sign of equilibrium J_phi * B_phi", model_grp)
   call add_var_int("imp_bf", imp_bf, 0, &
        "1: Include implicit equation for f", model_grp)
   call add_var_int("imp_temp", imp_temp, 0, &
@@ -1349,6 +1354,7 @@ end subroutine set_defaults
 
 subroutine validate_input
   use basic
+  use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
   use mesh_mod
   use m3dc1_nint
   use transport_coefficients
@@ -1760,6 +1766,19 @@ subroutine validate_input
 #endif
   endif
 
+  if ((.not.ieee_is_finite(gamma_re)).or.(gamma_re.lt.1.)) then
+     if(myrank.eq.0) print *, 'Error: gamma_re must be finite and >=1.'
+     call safestop(1)
+  endif
+  if ((.not.ieee_is_finite(xi_re)).or.(xi_re.lt.0.).or.(xi_re.gt.1.)) then
+     if(myrank.eq.0) print *, 'Error: xi_re must be finite and between 0 and 1.'
+     call safestop(1)
+  endif
+  if ((gamma_re.gt.1.).and.(ra_characteristics.ne.1)) then
+     if(myrank.eq.0) print *, 'Error: gamma_re > 1 requires ra_characteristics=1.'
+     call safestop(1)
+  endif
+
   if((irunaway_kinetic.eq.1).and. &
        ((irunaway.lt.1).or.(ra_characteristics.ne.1))) then
      print *,'Error: irunaway_kinetic=1 requires irunaway>=1 and ra_characteristics=1.'
@@ -1767,6 +1786,16 @@ subroutine validate_input
   endif
 
 #ifdef USEPARTICLES
+  ! The RE pressure is constant on drift orbits, not on flux surfaces, so the
+  ! parallel force of a CGL pressure tensor (particle_couple=0) is unbalanced
+  ! and drives a large toroidal flow and grid-scale noise. Use only the
+  ! perpendicular force (particle_couple=1).
+  if((irunaway_kinetic.eq.1).and.(particle_couple.eq.0)) then
+     if(myrank.eq.0) print *, &
+          'Error: irunaway_kinetic=1 does not support particle_couple=0; use particle_couple=1.'
+     call safestop(1)
+  endif
+
   if((kinetic_current.eq.1).and. &
        ((kinetic.ne.1).or.(kinetic_fast_ion.ne.1))) then
      print *,'Error: kinetic_current=1 requires kinetic=1 and kinetic_fast_ion=1.'

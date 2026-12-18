@@ -11,6 +11,7 @@ module runaway_advection
    implicit none
    private
    public :: runaway_advection_initialize, runaway_advection_step
+   public :: nreoB_field
 
    real, parameter :: twopi = 6.283185307179586476925286766559
    integer, parameter :: vspdims = 2          !Dimensions in velocity space (2=gk; 3=full)
@@ -93,12 +94,13 @@ module runaway_advection
    integer :: nelms, nelms_global, nnodes_global
    real :: toroidal_period_particle
 !$acc declare create(toroidal_period_particle)
-   real :: gamma_re = 1
+   real :: gamma_re_particle = 1
+   real :: re_initial_shift = 0. ! R_balance - Rmag, in mesh-coordinate units
    real :: xi2_re = 0.9999
    real :: q_re = -1.60217662e-19
    real :: m_re = 9.10938356e-31
    real :: qm_re
-!$acc declare create(gamma_re,xi2_re,q_re,m_re,qm_re)
+!$acc declare create(gamma_re_particle,xi2_re,q_re,m_re,qm_re)
 contains
 
 !Define MPI datatype for particle communication
@@ -278,6 +280,8 @@ subroutine init_particles(lrestart, ierr)
    real    :: x1, x2, x3, z1, z2, z3, phi1, phi2, phi3, pdx, pdphi, pdz, pdl, vpar, vperp
    real    :: x_min, x_max, phi_min, phi_max, z_min, z_max, area
    real    :: maxspeed, lambda_min, lambda_max, B0, Bmax, pphi
+   real, dimension(3) :: x_f0
+   integer :: itri_f0
    real    :: gyroperiod, gfrac = 5.0e-3, gkfrac = 800.0, dtp, ldtmin
    real    :: par_r, par_theta, x_temp, z_temp, ran_temp, ran_temp2, y1, y2
    integer :: npr, npphi, npz, npe, npmu, nphiv, ir, iphi, iz, ip, ipar, nptheta
@@ -492,6 +496,8 @@ subroutine init_particles(lrestart, ierr)
    t0_norm_particle = t0_norm
    v0_norm_particle = v0_norm
    b0_norm_particle = b0_norm
+   gamma_re_particle = gamma_re
+   xi2_re = xi_re**2
    rfac_particle = rfac
    linear_particle = linear
    eqsubtract_particle = eqsubtract
@@ -500,7 +506,7 @@ subroutine init_particles(lrestart, ierr)
    write(0,*) cre
    if (cre==0) cre=3.0e8/(v0_norm/100.)
    cre_particle = (v0_norm/100.*cre)/2.99792458e8
-   qm_re = q_re/(gamma_re*m_re)
+   qm_re = q_re/(gamma_re_particle*m_re)
    !psubsteps = 16*dt*cre
    psubsteps = ra_cyc
    ra_cyc = 1
@@ -521,11 +527,13 @@ subroutine init_particles(lrestart, ierr)
          call define_fields(ielm, FIELD_PSI+FIELD_I, 1, 0)
          call eval_ops(ielm, psi_field(0), ps079)
          call eval_ops(ielm, bz_field(0), bz079)
-         bzsign_temp=sign(1.0, real(sum(ps079(:,OP_GS))*sum(bz079(:,OP_1))))
+         bzsign_temp=sign(1.0, -real(sum(ps079(:,OP_GS))*sum(bz079(:,OP_1))))
       endif
       call mpi_allreduce(bzsign_temp, bzsign, 1, MPI_DOUBLE_PRECISION, MPI_SUM, MPI_COMM_WORLD, ierr)
       bzsign=sign(1.0, bzsign)
    endif
+
+   call find_re_initial_shift
 
    ! if (lrestart) then
    !    write (part_file_name, '("ions_",I4.4,".h5")') times_output
@@ -605,7 +613,7 @@ subroutine init_particles(lrestart, ierr)
                call get_geom_terms(dpar%x, itri, geomterms, .false., ierr)
                call getBcyl(dpar%x, elfieldcoefs(itri), geomterms, Bcyl, deltaB)
                B0 = sqrt(dot_product(Bcyl, Bcyl))
-               dpar%v(1) = 2.99792458e8*bzsign*sqrt(xi2_re)
+               dpar%v(1) = -2.99792458e8*bzsign*sqrt(xi2_re)
                if (B0.gt.0.) then
                   dpar%v(2) = 0.5*(2.99792458e8)**2*(1. - xi2_re)/(qm_re*B0)
                else
@@ -622,10 +630,13 @@ subroutine init_particles(lrestart, ierr)
                !if (gid_min>locparts2) gid_min=locparts2
                !if (gid_max<locparts2) gid_max=locparts2
                locparts = locparts + 1
-               dpar%x(1) = dpar%x(1)-0.1*gamma_re/60
-               call get_geom_terms(dpar%x, itri, geomterms, .false., ierr)
-               if (ierr .eq. 0) dpar%f0=dot_product(geomterms%g, elfieldcoefs(itri)%nrev1)
-               ! dpar%x(1) = dpar%x(1)+0.1*gamma_re/60
+               ! Sample f0 about the automatically located RE drift-balance radius.
+               ! Sampling copies preserve the marker and initialization-loop element.
+               x_f0 = dpar%x
+               x_f0(1) = x_f0(1) - re_initial_shift
+               itri_f0 = itri
+               call get_geom_terms(x_f0, itri_f0, geomterms, .false., ierr)
+               if (ierr .eq. 0) dpar%f0=dot_product(geomterms%g, elfieldcoefs(itri_f0)%nrev1)
                !pdata(locparts2) = dpar
                pdata_local(locparts) = dpar
             else
@@ -685,7 +696,7 @@ subroutine init_particles(lrestart, ierr)
 !!$acc update device(pdata(starty:endy)) async(blocky)
 !$acc update device(dt_particle,t0_norm_particle,v0_norm_particle,b0_norm_particle, &
 !$acc& rfac_particle,linear_particle,eqsubtract_particle,itor_particle, &
-!$acc& toroidal_period_particle,psubsteps,cre_particle,gamma_re,xi2_re,q_re,m_re,qm_re)
+!$acc& toroidal_period_particle,psubsteps,cre_particle,gamma_re_particle,xi2_re,q_re,m_re,qm_re)
    end if !hostrank
 #endif
 
@@ -840,18 +851,127 @@ use basic, only:ntime, ntime0
    !endif
 
    if (last_step) then
-      !Determine final particle element location
-      ! if (ntime.eq.1) then
-      !    part%x(1)=part%x(1)-0.1*gamma_re/60
-      ! endif
+      ! Initialization already reconstructed the shifted RE distribution.
+      ! Time advancement samples at the actual characteristic position.
       call get_geom_terms(part%x, itri, geomterms, .false., ierr)
       if (ierr.eq.1) return
       part%f0=dot_product(geomterms%g, elfieldcoefs(itri)%nrev1)
-      !if (linear_particle.eq.0) part%f0=part%f0+dot_product(geomterms%g, elfieldcoefs(itri)%nrev0)
-      !write(0,*) part%f0
       part%jel = itri
    endif
 end subroutine rk4
+
+! Locate the nearest vertical characteristic-velocity zero on Z=Zmag, phi=0.
+! fdot supplies exactly the drift and pitch conventions used in transport.
+subroutine find_re_initial_shift
+   use mpi
+   use basic
+   implicit none
+   integer, parameter :: nscan = 256
+   integer :: side, i, iter, ierr
+   real :: ra, rb, rm, va, vm, limits(2), rprev, vprev
+   real :: radius, best_radius, best_distance, vz, vparz, vdriftz, vr
+   real :: length_m, root_tol
+   logical :: valid, previous_valid, found
+
+   re_initial_shift = 0.
+   if (myrank.eq.0) then
+      found = .false.
+      best_radius = xmag
+      best_distance = huge(1.)
+      length_m = l0_norm/100.
+      root_tol = 1.e-8/length_m
+      limits = [minval(mesh_coord(1,:,:)), maxval(mesh_coord(1,:,:))]
+      do side = 1, 2
+         previous_valid = .false.
+         do i = 0, nscan
+            radius = xmag + (limits(side)-xmag)*real(i)/real(nscan)
+            call re_balance_velocity(radius, vz, vparz, vdriftz, vr, valid)
+            ! Restrict the search to the connected plasma interval at the axis.
+            if (.not.valid) exit
+            if (previous_valid) then
+               if ((vz.eq.0.).or.(vprev.eq.0.).or.(sign(1.,vz).ne.sign(1.,vprev))) then
+                  ra = rprev
+                  rb = radius
+                  va = vprev
+                  do iter = 1, 80
+                     rm = .5*(ra+rb)
+                     call re_balance_velocity(rm, vm, vparz, vdriftz, vr, valid)
+                     if (.not.valid) exit
+                     if ((abs(rb-ra).lt.root_tol).or.(vm.eq.0.)) exit
+                     if (sign(1.,vm).eq.sign(1.,va)) then
+                        ra = rm
+                        va = vm
+                     else
+                        rb = rm
+                     endif
+                  enddo
+                  if (valid .and. abs(vm) <= max(1., 1.e-6*max(abs(vparz),abs(vdriftz)))) then
+                     if (abs(rm-xmag).lt.best_distance) then
+                        found = .true.
+                        best_radius = rm
+                        best_distance = abs(rm-xmag)
+                     endif
+                  endif
+                  exit
+               endif
+            endif
+            rprev = radius
+            vprev = vz
+            previous_valid = .true.
+         enddo
+      enddo
+      if (found) then
+         call re_balance_velocity(best_radius, vz, vparz, vdriftz, vr, valid)
+         re_initial_shift = best_radius-xmag
+         print *, 'RE automatic shift: gamma, Rmag[m], Zmag[m], Rbalance[m], shift[m] = ', &
+              gamma_re_particle, xmag*length_m, zmag*length_m, best_radius*length_m, re_initial_shift*length_m
+         print *, 'RE balance velocities [m/s], before common -cre factor: parallel_Z, drift_Z, total_Z, total_R = ', &
+              vparz, vdriftz, vz, vr
+      else
+         print *, 'WARNING: no RE vertical drift-balance root in the connected plasma at Zmag; using zero initial shift.'
+      endif
+   endif
+   call mpi_bcast(re_initial_shift, 1, MPI_DOUBLE_PRECISION, 0, MPI_COMM_WORLD, ierr)
+end subroutine find_re_initial_shift
+
+subroutine re_balance_velocity(radius, vz, vparz, vdriftz, vr, valid)
+   use basic
+   implicit none
+   real, intent(in) :: radius
+   real, intent(out) :: vz, vparz, vdriftz, vr
+   logical, intent(out) :: valid
+   type(xgeomterms) :: gh
+   real :: position(3), b0(3), delta_b_probe(3), b(3), bmag, velocity(vspdims)
+   real :: dxdt(3), dvdt(vspdims), depdt
+   vectype :: dwdt, weight_zero
+   integer :: probe_ielm, ierr
+
+   valid = .false.
+   vz = 0.; vparz = 0.; vdriftz = 0.; vr = 0.
+   if ((radius.le.0.).or.(abs(cre_particle).le.tiny(1.))) return
+   position = [radius, 0., zmag]
+   probe_ielm = 1
+   call get_geom_terms(position, probe_ielm, gh, .false., ierr)
+   if (ierr.ne.0) return
+   if (mesh_zone(probe_ielm).ne.ZONE_PLASMA) return
+   call getBcyl(position, elfieldcoefs(probe_ielm), gh, b0, delta_b_probe)
+   b = b0+delta_b_probe
+   if (linear_particle.eq.1) b = b0
+   bmag = sqrt(dot_product(b,b))
+   if ((.not.ieee_is_finite(bmag)).or.(bmag.le.tiny(1.))) return
+   velocity(1) = -2.99792458e8*bzsign*sqrt(xi2_re)
+   velocity(2) = .5*(2.99792458e8)**2*(1.-xi2_re)/(qm_re*bmag)
+   weight_zero = 0.
+   call fdot(position, velocity, weight_zero, dxdt, dvdt, dwdt, depdt, probe_ielm, ierr)
+   if (ierr.ne.0) return
+   if (.not.all(ieee_is_finite(dxdt))) return
+   ! Remove the common multiplier; this does not change the root location.
+   vz = -dxdt(3)/cre_particle
+   vr = -dxdt(1)/cre_particle
+   vparz = velocity(1)*b(3)/bmag
+   vdriftz = vz-vparz
+   valid = .true.
+end subroutine re_balance_velocity
 
 subroutine fdot(x, v, w, dxdt, dvdt, dwdt, dEpdt, itri, ierr)
 !$acc routine seq
@@ -2021,10 +2141,14 @@ end subroutine getEcyl
     endif
 #endif
 #ifdef USEPARTICLES
-    pfpar_fac = gamma_re*xi2_re*9.10938356e-31*2.99792458e8 &
+    pfpar_fac = gamma_re_particle*xi2_re*9.10938356e-31*2.99792458e8 &
          / (1.60217662e-19*(b0_norm/1.e4)*(l0_norm/100.))
-    pfper_fac = gamma_re*(1. - xi2_re)*0.5*9.10938356e-31*2.99792458e8 &
+    pfper_fac = gamma_re_particle*(1. - xi2_re)*0.5*9.10938356e-31*2.99792458e8 &
          / (1.60217662e-19*(b0_norm/1.e4)*(l0_norm/100.))
+    ! nre carries the sign of the RE current (sign(nre) = -bzsign),
+    ! but the RE pressure must be positive.
+    pfpar_fac = -bzsign*pfpar_fac
+    pfper_fac = -bzsign*pfper_fac
 #endif
 
      do ielm=1,nelms

@@ -300,8 +300,10 @@ module basic
   integer :: ra_cyc      ! runaway subcycle
   real :: radiff         ! runaway diffusion
   real :: rjra           ! jra/j0
-  real :: bzsign
+  real :: bzsign       ! sign of equilibrium J_phi * B_phi
   integer :: ra_characteristics           ! use method of characteristics
+  real :: gamma_re                       ! RE Lorentz factor, >=1
+  real :: xi_re                          ! |v_parallel|/v, 0..1; xi2_re=xi_re**2
   integer :: irunaway_kinetic             ! couple runaway electron parallel/perp pressure
   integer :: kinetic_current              ! use fast-particle parallel current in Ohm law
   integer :: iflip       ! 1 = flip handedness
