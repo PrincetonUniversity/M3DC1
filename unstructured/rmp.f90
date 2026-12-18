@@ -238,6 +238,13 @@ subroutine update_remc_field_bs
   implicit none
 
   real :: I_remc_now
+  logical, save :: force_checked = .false.
+
+  ! RiD: once per run, discard any psi_remc_0 etc. read from the checkpoint and rebuild
+  if(.not.force_checked) then
+     force_checked = .true.
+     if(iremc_force_ext_field_calc.eq.1) psi_remc_0_ready = .false.
+  end if
 
   if(.not.psi_remc_0_ready) then
      remc_unit_current = .true.

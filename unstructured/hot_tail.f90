@@ -218,15 +218,15 @@ contains
         real(dp), intent(in)  :: Efield ! instantaneous electric field at time t [V/m]
         real(dp), intent(in)  :: nht ! previous HT density [m^-3]
         real(dp), intent(in)  :: dt ! time step [s]
-        real(dp), intent(in)  :: T_min ! RiD: min. temperature for HT seed (eta_te_offset) [eV]
+        real(dp), intent(in)  :: T_min ! RiD: min. current temperature for HT seed (eta_te_offset) [eV]
         !real(dp), intent(in)  :: td
 
         real(dp), intent(out) :: nht_new
         real(dp) :: rate
         real(dp) :: nht_current
 
-        ! RiD: No HT seed at or below T_min; keep previous nht
-        if (temp <= T_min) then
+        ! RiD: No HT seed if plasma is initially cold (T0 <= 200 eV) or currently below T_min
+        if (T0 <= 100.0_dp .or. temp < T_min) then
             nht_new = nht
             rate = 0.0_dp
             return

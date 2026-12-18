@@ -454,6 +454,8 @@ subroutine set_defaults
        "number of timesteps to smoothly ramp REMC induced-EMF source on from 0", model_grp)
   call add_var_int("iremc_geom", iremc_geom, 0, & ! RiD
        "1: model REMC coil as discretized 3D Biot-Savart arcs; 2: same discretized segment shape but each segment modeled as an axisymmetric coil() loop; either replaces the axisymmetric two-sector model (irmp=3 only)", model_grp)
+  call add_var_int("iremc_force_ext_field_calc", iremc_force_ext_field_calc, 0, & ! RiD
+       "1: force the external-field calculation (default 0)", model_grp)
   call add_var_int("remc_nseg", remc_nseg, 2, "Number of REMC coil toroidal arc segments (iremc_geom=1,2)", model_grp)
   call add_var_double("remc_Rpos", remc_Rpos, 0., "REMC coil major radius [m] (iremc_geom=1,2)", model_grp)
   call add_var_int("remc_nbs", remc_nbs, 20, "Number of Biot-Savart sub-segments per REMC arc (iremc_geom=1)", model_grp)

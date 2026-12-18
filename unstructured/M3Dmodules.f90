@@ -321,6 +321,7 @@ module basic
   real :: remc_demf_fac = 0. ! RiD: (dI_remc/dt)/I_remc in normalized time units; set each step in update_remc_circuit; forced to 0 when iremc_demf=0
   integer :: n_remc_ramp ! RiD: number of timesteps to smoothly ramp remc_demf_fac on from 0 (avoids CN ringing from an abrupt onset); 0 = no ramp
   integer :: iremc_geom ! RiD: 1: model the REMC coil as remc_nseg discretized 3D Biot-Savart arcs; 2: same remc_nseg segment shape, but each modeled as an axisymmetric coil() loop instead of a Biot-Savart arc; either replaces the axisymmetric two-sector model (irmp=3 only)
+  integer :: iremc_force_ext_field_calc ! RiD: 1: force the external-field calculation (default 0)
   integer :: remc_nseg ! RiD: number of REMC coil toroidal arc segments (iremc_geom=1,2)
   real :: remc_Rpos ! RiD: REMC coil major radius [m] (iremc_geom=1,2)
   integer :: remc_nbs ! RiD: number of Biot-Savart sub-segments per REMC arc (iremc_geom=1)
