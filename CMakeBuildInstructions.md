@@ -4,6 +4,14 @@
 
 The essential build options are `M3DC1_ENABLE_3D`, `M3DC1_ENABLE_COMPLEX`, `M3DC1_ENABLE_PARTICLE`, `M3DC1_ENABLE_GPU`, `M3DC1_ENABLE_ST`, and `M3DC1_ENABLE_ADAS`. They are all **OFF** by default. To enable them, set the desired option to `ON`.
 
+For the PETSc cuDSS plane-block preconditioner, configure with
+`-DENABLE_CUDSS=ON` and a CUDA-enabled PETSc installation. At runtime,
+`-cudsssolve_all` selects cuDSS for every matrix solve; `-cudsssolve <id>`
+selects a single matrix. The corresponding multi-GPU options are
+`-DENABLE_CUDSS_MG=ON`, `-cudsssolve_mg_all`, and `-cudsssolve_mg <id>`.
+If both variants are selected for the same matrix, the regular cuDSS variant
+takes precedence. The matrix distribution must align with the plane blocks.
+
 ## Essential Dependencies
 
 - GCC (C, C++, Fortran compilers)

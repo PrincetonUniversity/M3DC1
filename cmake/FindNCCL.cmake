@@ -11,8 +11,17 @@ if(PkgConfig_FOUND)
 endif()
 
 include(FindPackageHandleStandardArgs)
-find_package_handle_standard_args(NCCL REQUIRED_VARS PC_NCCL_FOUND
-  VERSION_VAR PC_NCCL_VERSION)
-if(NCCL_FOUND)
+if(PC_NCCL_FOUND)
   add_library(NCCL::nccl ALIAS PkgConfig::PC_NCCL)
+  set(NCCL_FOUND TRUE)
+  return()
+endif()
+
+find_path(NCCL_INCLUDE_DIR nccl.h)
+find_library(NCCL_LIBRARY NAMES nccl)
+find_package_handle_standard_args(NCCL REQUIRED_VARS NCCL_INCLUDE_DIR NCCL_LIBRARY)
+if(NCCL_FOUND)
+  add_library(NCCL::nccl UNKNOWN IMPORTED)
+  set_target_properties(NCCL::nccl PROPERTIES IMPORTED_LOCATION "${NCCL_LIBRARY}"
+    INTERFACE_INCLUDE_DIRECTORIES "${NCCL_INCLUDE_DIR}")
 endif()

@@ -3878,20 +3878,18 @@ int m3dc1_matrix_solve(int* matrix_id, FieldID* rhs_sol) //solveSysEqu_
   // -cudsssolve <id>: use the cuDSS block-Jacobi PCShell solver for this matrix
   PetscInt cudss_id = -1;
   PetscOptionsGetInt(NULL, NULL, "-cudsssolve", &cudss_id, NULL);
-  //if (*matrix_id == cudss_id)
   if (cudss_id > 0)
   {
-    (dynamic_cast<matrix_solve*>(mat))->solve_cudss(*rhs_sol);
+    PetscCallAbort(PETSC_COMM_WORLD, (dynamic_cast<matrix_solve*>(mat))->solve_cudss(*rhs_sol));
   } else {
 #endif
 #ifdef PETSC_USE_CUDSS_MG
   // -cudsssolve_mg <id>: MG variant (-mg_devices N GPUs per plane block)
   PetscInt cudss_mg_id = -1;
   PetscOptionsGetInt(NULL, NULL, "-cudsssolve_mg", &cudss_mg_id, NULL);
-  //if (*matrix_id == cudss_mg_id)
   if (cudss_mg_id > 0)
   {
-    (dynamic_cast<matrix_solve*>(mat))->solve_cudss_mg(*rhs_sol);
+    PetscCallAbort(PETSC_COMM_WORLD, (dynamic_cast<matrix_solve*>(mat))->solve_cudss_mg(*rhs_sol));
   } else {
 #endif
   (dynamic_cast<matrix_solve*>(mat))->solve(*rhs_sol);
@@ -3933,20 +3931,18 @@ void m3dc1_matrix_solve_with_guess(int* matrix_id, FieldID* rhs_sol, FieldID* xV
   // -cudsssolve <id>: use the cuDSS block-Jacobi PCShell solver for this matrix
   PetscInt cudss_id = -1;
   PetscOptionsGetInt(NULL, NULL, "-cudsssolve", &cudss_id, NULL);
-  //if (*matrix_id == cudss_id)
   if (cudss_id > 0)
   {
-    (dynamic_cast<matrix_solve*>(mat))->solve_cudss_with_guess(*rhs_sol, *xVec_guess);
+    PetscCallAbort(PETSC_COMM_WORLD, (dynamic_cast<matrix_solve*>(mat))->solve_cudss_with_guess(*rhs_sol, *xVec_guess));
   } else {
 #endif
 #ifdef PETSC_USE_CUDSS_MG
   // -cudsssolve_mg <id>: MG variant (-mg_devices N GPUs per plane block)
   PetscInt cudss_mg_id = -1;
   PetscOptionsGetInt(NULL, NULL, "-cudsssolve_mg", &cudss_mg_id, NULL);
-  //if (*matrix_id == cudss_mg_id)
   if (cudss_mg_id > 0)
   {
-    (dynamic_cast<matrix_solve*>(mat))->solve_cudss_mg_with_guess(*rhs_sol, *xVec_guess);
+    PetscCallAbort(PETSC_COMM_WORLD, (dynamic_cast<matrix_solve*>(mat))->solve_cudss_mg_with_guess(*rhs_sol, *xVec_guess));
   } else {
 #endif
   (dynamic_cast<matrix_solve*>(mat))->solve_with_guess(*rhs_sol, *xVec_guess);
