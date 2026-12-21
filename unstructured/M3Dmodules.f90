@@ -304,6 +304,8 @@ module basic
   integer :: iDreicer ! 1 = Classical, 2 = Partially Screened, 0 = Off
   real :: nn_max_dreicer ! Upper bound of E/E_D for which the partially screened Dreicer neural network is valid
   real :: nn_max_dreicer_prev
+  integer :: iDreicerCap ! RiD: 1: cap the Dreicer source using johm (default 1)
+  real :: DreicerCapValue ! RiD: fraction of johm allowed per step (default 0.1)
   integer :: iTritBeta ! Toggles Tritium Source
   real :: iTritBeta_frac ! Fraction used by the tritium beta-decay source; default = 0.5
   integer :: iAvalanche ! 1 = RP; 2 = Hesslow Model; 3 = Modified RP

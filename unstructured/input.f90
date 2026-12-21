@@ -433,6 +433,10 @@ subroutine set_defaults
   call add_var_double("nn_max_dreicer", nn_max_dreicer, 0.13, &
        "Upper bound of E/E_D for the partially screened Dreicer neural network", model_grp)
   call add_var_double("nn_max_dreicer_prev", nn_max_dreicer_prev, -1., "", model_grp)
+  call add_var_int("iDreicerCap", iDreicerCap, 1, & ! RiD
+       "1: cap the Dreicer source using the ohmic current density", model_grp)
+  call add_var_double("DreicerCapValue", DreicerCapValue, 0.1, & ! RiD
+       "Max. Dreicer current added per step, as a fraction of ohmic current", model_grp)
   call add_var_int("iTritBeta", iTritBeta, 0, "", model_grp)
   call add_var_double("iTritBeta_frac", iTritBeta_frac, 0.5, "", model_grp)
   call add_var_int("iCompton", iCompton, 0, "", model_grp)

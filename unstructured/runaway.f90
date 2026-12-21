@@ -261,6 +261,7 @@ contains
     real :: sbeta, scomp ! RiD: Terms for Tritium and Compton sources
     real :: sht ! RiD: Hot-tail source term
     real :: temin_ht_ev ! RiD: eta_te_offset [eV], min. temp. for HT seed
+    real :: johm ! RiD: Ohmic parallel current density [A/m^2]
     integer, intent(in) :: mr
     integer :: l, nl
     
@@ -282,6 +283,10 @@ contains
     nht_new = nht
     temin_ht_ev = eta_te_offset*(p0_norm/n0_norm)/1.6022e-12 ! RiD: eta_te_offset in eV
 
+
+    ! RiD: E_par = eta*J_ohm; same sign convention as epar
+    johm = 0.
+    if(eta.gt.0.) johm = epar/eta
 
     dt_si = dt * t0_norm
     nrel = nre
@@ -357,6 +362,11 @@ contains
 !~ 							!! ******************* !!
 					endif
               endif ! End Classical Dreicer 
+              ! RiD: Cap the Dreicer source using the ohmic current density
+              ! Driecer source should not exceed ohmic population
+              if (iDreicerCap.eq.1 .and. abs(sd*cre*va*dt_si*ec) > DreicerCapValue*abs(johm)) then
+                  sd = DreicerCapValue * abs(johm) / (cre*va*dt_si*ec)
+              end if
               ! ***** END OF DREICER GENERATION ****** !
               
               ! ***** ACTIVATED SOURCES ****** !
