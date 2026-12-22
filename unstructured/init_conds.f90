@@ -485,6 +485,7 @@ end subroutine set_neo_vel
 !=====================================
 subroutine initial_conditions()
   use basic
+  use nvtx_ranges
   use vector_mod
   use arrays
 
@@ -532,6 +533,7 @@ subroutine initial_conditions()
      if(ierr.ne.0) return
   end if
 
+  call nvtx_push('initial equilibrium selection')
   if(iread_eqdsk.ge.1) then
      call eqdsk_init()
   else if(iread_dskbal.ge.1) then
@@ -658,6 +660,8 @@ subroutine initial_conditions()
      end if
   end if
 
+  call nvtx_pop()
+  call nvtx_push('initial condition derived fields')
   if(iread_neo.eq.1) then
      call set_neo_vel
      call unload_neo
@@ -667,9 +671,11 @@ subroutine initial_conditions()
      ! need to calculate norm for pellet_distribution
      call calculate_Lor_vol
   end if
+  call nvtx_push('initial density fields')
   call den_eq
   call den_per
   call kprad_init_conds
+  call nvtx_pop()
 
 #if defined(USEST) && defined(USEPARTICLES)
   if(kinetic .eq. 1) then
@@ -677,8 +683,10 @@ subroutine initial_conditions()
   endif
 #endif
   if(irunaway .gt. 0) then
+     call nvtx_push('initial runaway electron fields')
      call nre_eq
      call nre_per
+     call nvtx_pop()
    endif
 
   ! For RMP, 3D vacuum, and error fields
@@ -700,8 +708,11 @@ subroutine initial_conditions()
 #endif
 
   ! calculate equilibrium and perturbed ne and temperature profiles
+  call nvtx_push('initial electron density fields')
   call calculate_ne(0, den_field(0), ne_field(0), 1)
   call calculate_ne(1, den_field(1), ne_field(1), 1)
+  call nvtx_pop()
+  call nvtx_push('initial temperature fields')
   call calculate_temperatures(0, te_field(0), ti_field(0), &
        pe_field(0), p_field(0), ne_field(0), den_field(0), &
        1)
@@ -709,6 +720,7 @@ subroutine initial_conditions()
   call calculate_temperatures(0, te_field(1), ti_field(1), &
        pe_field(1), p_field(1), ne_field(1), den_field(1), &
        1)
+  call nvtx_pop()
 
   if(iflip_b.eq.1) call mult(bz_field(0), -1.)
   if(iflip_j.gt.0) then 
@@ -719,6 +731,7 @@ subroutine initial_conditions()
   end if
   if(iflip_v.eq.1) call mult(vz_field(0), -1.)
   if(iflip_v.eq.-1) call mult(vz_field(0), 0.)
+  call nvtx_pop()
 end subroutine initial_conditions
                                                                      
 subroutine kstar_profiles()
@@ -844,4 +857,3 @@ subroutine kstar_profiles()
   !call destroy_field(dpsi_dr)
   
 end subroutine kstar_profiles
-

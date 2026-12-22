@@ -1,3 +1,5 @@
+! Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+
 !==============================================================================
 ! Eqdsk_eq
 ! ~~~~~~~~
@@ -19,17 +21,22 @@ subroutine eqdsk_init()
   use diagnostics
   use mesh_mod
   use m3dc1_nint
+  use m3dc1_omp
+  use nvtx_ranges
 
   implicit none
 
   integer :: l, ll, ierr, itri, k, numelms
+
   real :: dpsi, ffp2, pp2
   vectype, parameter ::  negone = -1
   vectype, dimension(dofs_per_element) :: dofs
+  vectype, allocatable :: element_dofs(:,:,:)
   type(field_type) :: psi_vec, bz_vec, den_vec, p_vec
 
   real, allocatable :: flux(:), nflux(:)
 
+  call nvtx_push('eqdsk initialization')
   if(myrank.eq.0 .and. iprint.gt.0) print *, "before load_eqdsk", iread_eqdsk
   call load_eqdsk(ierr)
   if(ierr.ne.0) call safestop(1)
@@ -106,16 +113,28 @@ subroutine eqdsk_init()
     call create_field(den_vec)
 
     numelms = local_elements()
+    allocate(element_dofs(dofs_per_element,4,numelms))
+
 
     do k=0,1
        psi_vec = 0.
        bz_vec = 0.
        p_vec = 0.
        den_vec = 0.
-       
+
+       ! The hyperviscosity coefficients are shared and independent of the
+       ! element. Set them before workers enter define_fields.
+       if(numelms.gt.0) then
+          call define_element_quadrature(1,int_pts_main,int_pts_tor)
+          call define_fields(1,0,1,0)
+       endif
+
+       call nvtx_push('eqdsk element computation')
+       call blas_serial_begin()
+!$omp parallel do num_threads(get_init_threads()) schedule(static) private(itri,dofs)
        do itri=1,numelms
           call define_element_quadrature(itri,int_pts_main,int_pts_tor)
-          call define_fields(itri,0,1,0)
+          call define_fields(itri,0,1,0,skip_hyper_update=.true.)
 
           if(k.eq.0) then 
              ! calculate equilibrium fields
@@ -129,22 +148,35 @@ subroutine eqdsk_init()
 
           ! psi
           dofs = intx2(mu79(:,:,OP_1),ps079(:,OP_1))
-          call vector_insert_block(psi_vec%vec,itri,1,dofs,VEC_ADD)
+          element_dofs(:,1,itri) = dofs
           
           ! bz
           dofs = intx2(mu79(:,:,OP_1),bz079(:,OP_1))
-          call vector_insert_block(bz_vec%vec,itri,1,dofs,VEC_ADD)
+          element_dofs(:,2,itri) = dofs
           
           ! p
           dofs = intx2(mu79(:,:,OP_1),p079(:,OP_1))
-          call vector_insert_block(p_vec%vec,itri,1,dofs,VEC_ADD)
+          element_dofs(:,3,itri) = dofs
           
           ! den
           dofs = intx2(mu79(:,:,OP_1),n079(:,OP_1))
-          call vector_insert_block(den_vec%vec,itri,1,dofs,VEC_ADD)
+          element_dofs(:,4,itri) = dofs
        end do
+!$omp end parallel do
+       call blas_serial_end()
+       call nvtx_pop()
+
+       call nvtx_push('eqdsk vector insertion')
+       do itri=1,numelms
+          call vector_insert_block(psi_vec%vec,itri,1,element_dofs(:,1,itri),VEC_ADD)
+          call vector_insert_block(bz_vec%vec,itri,1,element_dofs(:,2,itri),VEC_ADD)
+          call vector_insert_block(p_vec%vec,itri,1,element_dofs(:,3,itri),VEC_ADD)
+          call vector_insert_block(den_vec%vec,itri,1,element_dofs(:,4,itri),VEC_ADD)
+       enddo
+       call nvtx_pop()
 
        ! do solves
+       call nvtx_push('eqdsk mass solves')
        call newvar_solve(psi_vec%vec,mass_mat_lhs)
        psi_field(k) = psi_vec
        
@@ -158,7 +190,10 @@ subroutine eqdsk_init()
        
        call newvar_solve(den_vec%vec,mass_mat_lhs)
        den_field(k) = den_vec
+       call nvtx_pop()
     end do
+
+    deallocate(element_dofs)
 
     call destroy_field(psi_vec)
     call destroy_field(bz_vec)
@@ -223,12 +258,15 @@ subroutine eqdsk_init()
      psimin = simag
 
      call gradshafranov_solve
+     call nvtx_push('eqdsk GS perturbation setup')
      call gradshafranov_per
+     call nvtx_pop()
   else
      psibound = sibry
      psimin = simag
   endif
 
+  call nvtx_push('eqdsk post GS cleanup')
   call unload_eqdsk
 
   ! flip psi sign convention
@@ -245,8 +283,10 @@ subroutine eqdsk_init()
   if(iprint.ge.1 .and. myrank.eq.0) &
        write(*,2012) sibry,simag,psimin,psilim,psibound
 2012 format(" sibry, simag, psimin, psilim,psibound =",1p5e12.4)
+  call nvtx_pop()
 
-end subroutine eqdsk_init
+  call nvtx_pop()
+ end subroutine eqdsk_init
 
 subroutine eqdsk_equ()
   use basic

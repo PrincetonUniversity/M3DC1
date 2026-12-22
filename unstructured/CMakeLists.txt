@@ -24,6 +24,11 @@ set(M3DC1_LIBRARY_SOURCES
   coils.f90
   control.f90
   diagnostics.f90
+  nvtx_ranges.f90
+  nvtx_regions.c
+  m3dc1_thread_config.f90
+  nvpl_blas_threads.f90
+  nvpl_blas_threads.c
   electric_field.f90
   electrostatic_potential.f90
   element.f90
@@ -238,6 +243,12 @@ file(READ "${CMAKE_CURRENT_SOURCE_DIR}/release_version" M3DC1_RELEASE_VERSION)
 string(STRIP "${M3DC1_RELEASE_VERSION}" M3DC1_RELEASE_VERSION)
 
 add_library(m3dc1_library ${M3DC1_LIBRARY_SOURCES})
+option(ENABLE_NVTX "Mark solver phases with NVTX ranges" OFF)
+if(ENABLE_NVTX)
+  find_path(NVTX3_INCLUDE_DIR nvtx3/nvToolsExt.h REQUIRED)
+  target_include_directories(m3dc1_library PRIVATE ${NVTX3_INCLUDE_DIR})
+  target_compile_definitions(m3dc1_library PRIVATE M3DC1_ENABLE_NVTX)
+endif()
 
 target_include_directories(m3dc1_library PRIVATE ${FFTW3_INCLUDE_DIR})
 target_link_libraries(m3dc1_library PUBLIC
@@ -354,6 +365,7 @@ if(M3DC1_ENABLE_PARTICLE)
 endif()
 
 add_executable(${M3DC1_MAIN_NAME} $<TARGET_OBJECTS:m3dc1_library>)
+set_property(TARGET ${M3DC1_MAIN_NAME} PROPERTY LINKER_LANGUAGE Fortran)
 target_link_libraries(${M3DC1_MAIN_NAME} PRIVATE m3dc1_library)
 
 add_custom_target(m3dc1 ALL

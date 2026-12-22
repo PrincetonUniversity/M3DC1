@@ -1,3 +1,5 @@
+! Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+
 module coils
   implicit none
 
@@ -159,9 +161,12 @@ contains
  subroutine field_from_coils(xc, zc, ic, nc, f, ipole, ierr)
    use basic
    use field
-	   use mesh_mod
-	   use m3dc1_nint
-	   use newvar_mod
+   use mesh_mod
+   use m3dc1_nint
+   use newvar_mod
+   use m3dc1_omp
+   use nvtx_ranges
+   use mpi
 
 	   implicit none
 
@@ -172,51 +177,87 @@ contains
    integer, intent(in) :: ipole                ! type of field to add
    integer, intent(out) :: ierr
 
-   integer :: numelms, k, itri
+   integer :: numelms, k, itri, local_ierr, element_status, mpi_ierr
+
    type(field_type) :: psi_vec
    vectype, dimension(dofs_per_element) :: dofs
    real, allocatable :: g(:,:)
-
-   if(nc.le.0) return
-
-   allocate(g(MAX_PTS,nc))
+   vectype, allocatable :: element_dofs(:,:)
 
    ierr = 0
+   if(nc.le.0) return
+   call nvtx_push('field from coils')
 
    call create_field(psi_vec)
    psi_vec = 0.
    
    numelms = local_elements()
+   allocate(element_dofs(dofs_per_element,numelms))
+   element_status = 0
+
+
+   call nvtx_push('coil element computation')
+   call blas_serial_begin()
+!$omp parallel num_threads(get_init_threads()) default(shared) private(itri,k,dofs,g,local_ierr)
+   allocate(g(MAX_PTS,nc))
+!$omp do schedule(static) reduction(max:element_status)
    do itri=1,numelms
 
        call define_element_quadrature(itri,int_pts_main,int_pts_tor)
-       call define_fields(itri,0,1,0)
+       call define_fields(itri,0,1,0,skip_hyper_update=.true.)
 
        ! Field due to coil currents
        temp79a = 0.
-       call gvect0(x_79,z_79,npoints,xc,zc,nc,g(1:npoints,:),ipole,ierr)
+       call gvect0(x_79,z_79,npoints,xc,zc,nc,g(1:npoints,:),ipole,local_ierr)
+       element_status = max(element_status, local_ierr)
+       if(local_ierr.ne.0) cycle
        do k=1, nc
           temp79a = temp79a - g(:,k)*ic(k)
        end do
 
        dofs = intx2(mu79(:,:,OP_1),temp79a)
-
-       call vector_insert_block(psi_vec%vec, itri, 1, dofs, MAT_ADD)
+       element_dofs(:,itri) = dofs
     enddo
+!$omp end do
+   deallocate(g)
+!$omp end parallel
+   call blas_serial_end()
+   call nvtx_pop()
 
-    deallocate(g)
+    ! All ranks must agree before any enter the collective shared sum.
+    call MPI_Allreduce(element_status, ierr, 1, MPI_INTEGER, MPI_MAX, MPI_COMM_WORLD, mpi_ierr)
+    if(ierr.ne.0) then
+       deallocate(element_dofs)
+       call destroy_field(psi_vec)
+       call nvtx_pop()
+       return
+    endif
 
+    call nvtx_push('coil vector insertion')
+    do itri=1,numelms
+       call vector_insert_block(psi_vec%vec, itri, 1, element_dofs(:,itri), MAT_ADD)
+    enddo
+    deallocate(element_dofs)
+    call nvtx_pop()
+
+    call nvtx_push('coil shared sum')
     call sum_shared(psi_vec%vec)
+    call nvtx_pop()
+    call nvtx_push('coil mass solve')
     call newsolve(mass_mat_lhs%mat,psi_vec%vec,ierr)
+    call nvtx_pop()
     call add(f, psi_vec)
 
     call destroy_field(psi_vec)
+    call nvtx_pop()
  end subroutine field_from_coils
 
 !============================================================
 subroutine gvect(r,z,npt,xi,zi,n,g,nmult,ierr)
+  use nvtx_ranges, only: nvtx_push, nvtx_pop
   ! calculates derivatives wrt first argument
   use math
+  use m3dc1_thread_config, only: blas_serial_begin, blas_serial_end, in_parallel_region
 
   implicit none
 
@@ -237,6 +278,7 @@ subroutine gvect(r,z,npt,xi,zi,n,g,nmult,ierr)
   real, dimension(npt) :: ce, ck, term1, term2, rz, co
 
   integer :: i, imult
+  logical :: parallel_coils
 
   data a0,a1,a2,a3,a4/1.38629436112,9.666344259e-2,                 &
        3.590092383e-2,3.742563713e-2,1.451196212e-2/
@@ -249,6 +291,14 @@ subroutine gvect(r,z,npt,xi,zi,n,g,nmult,ierr)
 
   ierr = 0
   if(nmult.le.0) then
+     ! Each coil writes a distinct slice of g. The initialization element
+     ! loop already has an OpenMP team, so do not create a nested team there.
+     parallel_coils = n.gt.1
+     if(in_parallel_region()) parallel_coils = .false.
+     call blas_serial_begin()
+     call nvtx_push('OpenMP coils / gvect')
+!$omp parallel do if(parallel_coils) default(shared) &
+!$omp private(i,rpxi,rxi,zmzi,rksq,rk,sqrxi,x,ce,ck,term1,term2)
      do i=1,n
         rpxi=r+xi(i)
         rxi=r*xi(i)
@@ -281,6 +331,9 @@ subroutine gvect(r,z,npt,xi,zi,n,g,nmult,ierr)
              rksq*rpxi/(4.*rxi*x)*(ce-ck+2.*ce*rksq/x)*                &
              (term2)+rksq/(2.*r*x)*(2.*ce/x-ck)*term2)
      end do
+!$omp end parallel do
+     call nvtx_pop()
+     call blas_serial_end()
      return
   endif
      

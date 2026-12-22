@@ -5556,6 +5556,7 @@ end subroutine j_equation_lin
 !
 !======================================================================
 subroutine ludefall(ivel_def, idens_def, ipres_def, ipressplit_def,  ifield_def)
+  use nvtx_ranges, only: nvtx_push, nvtx_pop
 
   use mesh_mod
   use basic
@@ -5657,6 +5658,7 @@ subroutine ludefall(ivel_def, idens_def, ipres_def, ipressplit_def,  ifield_def)
   if(myrank.eq.0 .and. iprint.ge.1) &
        print *, " begin loop over elements"
 
+  call nvtx_push('OpenMP ludef_t_gpu / ludefall')
 !$OMP PARALLEL DO
   do itri=1,numelms
 
@@ -5718,6 +5720,7 @@ subroutine ludefall(ivel_def, idens_def, ipres_def, ipressplit_def,  ifield_def)
 !     end do
   end do
 !$OMP END PARALLEL DO
+  call nvtx_pop()
 
   if(myrank.eq.0 .and. iprint.ge.1) &
        print *, " finalizing matrices..."

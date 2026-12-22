@@ -1,3 +1,5 @@
+! Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+
 ! This module provides routines for defining the stellarator geometry,
 ! specifically, the logical to physical coordinate transformation.
 module geometry
@@ -13,19 +15,22 @@ module geometry
 contains
 
   subroutine calc_geometry
+  use nvtx_ranges, only: nvtx_push, nvtx_pop
     use sparse
     use m3dc1_nint
     use boundary_conditions
+    use m3dc1_omp
 
     implicit none
     type(matrix_type) :: st_matrix 
-    integer :: itri, numelms, ibound, ier
-    integer :: inode, numnodes, ii
-    vectype, dimension(dofs_per_element) :: dofs
+    integer :: itri, numelms, ier
+    integer :: inode, numnodes, ibegin, iend, islot
+    integer :: batch_size
+
+    real :: hyper_fac, compute_wall, insert_wall, wall_start, phase_start
+    vectype, dimension(dofs_per_element) :: rst_dofs, zst_dofs
     vectype, dimension(dofs_per_element, dofs_per_element) :: mat_dofs
-    real :: l2p(dofs_per_node, dofs_per_node) 
-    real :: p2l(dofs_per_node, dofs_per_node) 
-    real :: mat(dofs_per_node, dofs_per_node) 
+    vectype, allocatable :: rst_buffer(:,:), zst_buffer(:,:), mat_buffer(:,:,:)
 
     ! Define coordinate mappings to be solved for 
     call create_field(rst)
@@ -33,90 +38,113 @@ contains
 
     ! Create a matrix for solving geometry 
     call set_matrix_index(st_matrix, st_mat_index)
+#ifdef _OPENMP
+    if(myrank.eq.0 .and. itimer.eq.1) phase_start = geometry_wall_time()
+#endif
     call create_mat(st_matrix, 1, 1, icomplex, 1)
+#ifdef _OPENMP
+    if(myrank.eq.0 .and. itimer.eq.1) &
+         print *, '  GEOMETRY CREATE WALL ', geometry_wall_time()-phase_start
+#endif
 
     numelms = local_elements()
 
-    select case(igeometry)
 
-    case(1) ! prescribed geometry when igeometry==1
+    if(get_init_threads().gt.1 .and. numelms.gt.0) then
+      compute_wall = 0.
+      insert_wall = 0.
+      ! Set the rank-wide coefficients once before workers evaluate elements.
+      if(ihypdx.eq.0) then
+        hyper_fac = 1.
+      else
+        hyper_fac = deex**ihypdx
+      endif
+      hypf = hyper*hyper_fac
+      hypi = hyperi*hyper_fac
+      hypv = hyperv*hyper_fac
+      hypc = hyperc*hyper_fac
+      hypp = hyperp*hyper_fac
 
-    do itri=1,numelms
-
-      call define_element_quadrature(itri,int_pts_main,int_pts_tor)
-      !call define_fields(itri,0,1,0,ilog=1)
-      call define_fields(itri,0,1,0)
-
-      call physical_geometry(rst79(:,OP_1), zst79(:,OP_1), x_79, phi_79, z_79)
-
-      dofs = intx2(must79(:,:,OP_1),rst79(:,OP_1))
-      call vector_insert_block(rst%vec, itri, 1, dofs, VEC_ADD)
-
-      dofs = intx2(must79(:,:,OP_1),zst79(:,OP_1))
-      call vector_insert_block(zst%vec, itri, 1, dofs, VEC_ADD)
-
-      mat_dofs = intxx2(mu79(:,:,OP_1),nu79(:,:,OP_1))
-      call insert_block(st_matrix, itri, 1, 1, mat_dofs, MAT_ADD)
-
-    enddo
-
-!    case(2) ! solve geometry from Laplace's equation
-
-!    ibound = BOUNDARY_DIRICHLET
-
-!    do itri=1,numelms
-
-!      call define_element_quadrature(itri,int_pts_main,int_pts_tor)
-!      call define_fields(itri,0,1,0,ilog=1)
-!      call define_fields(itri,0,1,0)
-
-!      mat_dofs = -intxx3(must79(:,:,OP_1),nust79(:,:,OP_LP),ri_79) 
-!                !+intxx3(must79(:,:,OP_1),nust79(:,:,OP_DPP),ri3_79)
-       
-!      call apply_boundary_mask(itri, ibound, mat_dofs, tags=BOUND_FIRSTWALL)
-
-!      call insert_block(st_matrix, itri, 1, 1, mat_dofs, MAT_ADD)
-!    enddo
-
-!    call boundary_geometry(rst%vec, zst%vec, st_matrix)
-
-    case default ! identity geometry
-
-    do itri=1,numelms
-
-      call define_element_quadrature(itri,int_pts_main,int_pts_tor)
-      !call define_fields(itri,0,1,0,ilog=1)
-      call define_fields(itri,0,1,0)
-
-      rst79(:,OP_1) = x_79
-      zst79(:,OP_1) = z_79
-
-      dofs = intx2(must79(:,:,OP_1),rst79(:,OP_1))
-      call vector_insert_block(rst%vec, itri, 1, dofs, VEC_ADD)
-
-      dofs = intx2(must79(:,:,OP_1),zst79(:,OP_1))
-      call vector_insert_block(zst%vec, itri, 1, dofs, VEC_ADD)
-
-      mat_dofs = intxx2(mu79(:,:,OP_1),nu79(:,:,OP_1))
-      call insert_block(st_matrix, itri, 1, 1, mat_dofs, MAT_ADD)
-
-    enddo
-    end select
+      batch_size = min(numelms,512)
+      allocate(rst_buffer(dofs_per_element,batch_size))
+      allocate(zst_buffer(dofs_per_element,batch_size))
+      allocate(mat_buffer(dofs_per_element,dofs_per_element,batch_size))
+      call blas_serial_begin()
+      do ibegin=1,numelms,batch_size
+        iend = min(numelms,ibegin+batch_size-1)
+#ifdef _OPENMP
+        if(myrank.eq.0 .and. itimer.eq.1) wall_start = geometry_wall_time()
+#endif
+        call nvtx_push('OpenMP geometry / calc_geometry')
+!$omp parallel do num_threads(get_init_threads()) schedule(dynamic,1) default(shared) &
+!$omp private(itri,islot)
+        do itri=ibegin,iend
+          islot = itri-ibegin+1
+          call geometry_element(itri,.true.,rst_buffer(:,islot), &
+               zst_buffer(:,islot),mat_buffer(:,:,islot))
+        enddo
+!$omp end parallel do
+        call nvtx_pop()
+#ifdef _OPENMP
+        if(myrank.eq.0 .and. itimer.eq.1) then
+          compute_wall = compute_wall + geometry_wall_time()-wall_start
+          wall_start = geometry_wall_time()
+        endif
+#endif
+        ! Preserve original ADD_VALUES element and vector insertion order.
+        do itri=ibegin,iend
+          islot = itri-ibegin+1
+          call vector_insert_block(rst%vec,itri,1,rst_buffer(:,islot),VEC_ADD)
+          call vector_insert_block(zst%vec,itri,1,zst_buffer(:,islot),VEC_ADD)
+          call insert_block(st_matrix,itri,1,1,mat_buffer(:,:,islot),MAT_ADD)
+        enddo
+#ifdef _OPENMP
+        if(myrank.eq.0 .and. itimer.eq.1) &
+             insert_wall = insert_wall + geometry_wall_time()-wall_start
+#endif
+      enddo
+      call blas_serial_end()
+      if(myrank.eq.0 .and. itimer.eq.1) then
+        print *, '  GEOMETRY ELEMENT COMPUTE WALL ', compute_wall
+        print *, '  GEOMETRY ELEMENT INSERT WALL ', insert_wall
+      endif
+      deallocate(rst_buffer,zst_buffer,mat_buffer)
+    else
+      do itri=1,numelms
+        call geometry_element(itri,.false.,rst_dofs,zst_dofs,mat_dofs)
+        call vector_insert_block(rst%vec,itri,1,rst_dofs,VEC_ADD)
+        call vector_insert_block(zst%vec,itri,1,zst_dofs,VEC_ADD)
+        call insert_block(st_matrix,itri,1,1,mat_dofs,MAT_ADD)
+      enddo
+    endif
     if(myrank.eq.0 .and. iprint.ge.2) print *, "finalizing matrix"
 
+    if(myrank.eq.0 .and. itimer.eq.1) phase_start = geometry_wall_time()
     call finalize(st_matrix)
+    if(myrank.eq.0 .and. itimer.eq.1) &
+         print *, '  GEOMETRY FINALIZE WALL ', geometry_wall_time()-phase_start
 
+    if(myrank.eq.0 .and. itimer.eq.1) phase_start = geometry_wall_time()
     call sum_shared(rst%vec)
     call sum_shared(zst%vec)
+    if(myrank.eq.0 .and. itimer.eq.1) &
+         print *, '  GEOMETRY SUM SHARED WALL ', geometry_wall_time()-phase_start
     if(myrank.eq.0 .and. iprint.ge.2) print *, "calculating geometry"
+    if(myrank.eq.0 .and. itimer.eq.1) phase_start = geometry_wall_time()
     call newsolve(st_matrix,rst%vec,ier)
     call newsolve(st_matrix,zst%vec,ier)
+    if(myrank.eq.0 .and. itimer.eq.1) &
+         print *, '  GEOMETRY SOLVES WALL ', geometry_wall_time()-phase_start
     if(myrank.eq.0 .and. iprint.ge.2) print *, "geometry calculated"
 
+    if(myrank.eq.0 .and. itimer.eq.1) phase_start = geometry_wall_time()
     call destroy_mat(st_matrix)
+    if(myrank.eq.0 .and. itimer.eq.1) &
+         print *, '  GEOMETRY DESTROY WALL ', geometry_wall_time()-phase_start
 
     if (ilog.eq.1) then
       ! populate rstnode & zstnode arrays
+      if(myrank.eq.0 .and. itimer.eq.1) phase_start = geometry_wall_time()
       numnodes = local_nodes()
       allocate(rstnode(dofs_per_node, numnodes))
       allocate(zstnode(dofs_per_node, numnodes))
@@ -124,6 +152,8 @@ contains
         call get_node_data(rst, inode, rstnode(:,inode), .false.)
         call get_node_data(zst, inode, zstnode(:,inode), .false.)
       end do
+      if(myrank.eq.0 .and. itimer.eq.1) &
+           print *, '  GEOMETRY NODE EXTRACTION WALL ', geometry_wall_time()-phase_start
 !      call l2p_matrix(l2p,numnodes)
 !      call p2l_matrix(p2l,numnodes)
 !      mat = matmul(l2p,p2l)
@@ -139,6 +169,34 @@ contains
     if(myrank.eq.0 .and. iprint.ge.2) print *, "ilog =", ilog
 
   end subroutine calc_geometry
+
+  subroutine geometry_element(itri,skip_hyper_update,rst_dofs,zst_dofs,mat_dofs)
+    use m3dc1_nint
+    implicit none
+    integer, intent(in) :: itri
+    logical, intent(in) :: skip_hyper_update
+    vectype, intent(out) :: rst_dofs(dofs_per_element), zst_dofs(dofs_per_element)
+    vectype, intent(out) :: mat_dofs(dofs_per_element,dofs_per_element)
+
+    call define_element_quadrature(itri,int_pts_main,int_pts_tor)
+    call define_fields(itri,0,1,0,skip_hyper_update=skip_hyper_update)
+    if(igeometry.eq.1) then
+      call physical_geometry(rst79(:,OP_1),zst79(:,OP_1),x_79,phi_79,z_79)
+    else
+      rst79(:,OP_1) = x_79
+      zst79(:,OP_1) = z_79
+    endif
+    rst_dofs = intx2(must79(:,:,OP_1),rst79(:,OP_1))
+    zst_dofs = intx2(must79(:,:,OP_1),zst79(:,OP_1))
+    mat_dofs = intxx2(mu79(:,:,OP_1),nu79(:,:,OP_1))
+  end subroutine geometry_element
+
+  real function geometry_wall_time()
+    implicit none
+    integer(kind=8) :: count, rate
+    call system_clock(count,rate)
+    geometry_wall_time = real(count)/real(rate)
+  end function geometry_wall_time
 
   subroutine destroy_geometry
     implicit none

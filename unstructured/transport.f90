@@ -1,3 +1,5 @@
+! Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+
 module transport_coefficients
   use spline
 
@@ -1580,6 +1582,8 @@ subroutine define_transport_coefficients()
   use mpi
 
   use basic
+  use m3dc1_omp
+  use nvtx_ranges
   use arrays
   use m3dc1_nint
   use newvar_mod
@@ -1594,6 +1598,7 @@ subroutine define_transport_coefficients()
 
   integer :: itri, izone, izone_index
   integer :: numelms, def_fields,ier
+  logical :: parallel_transport, parallel_resistivity, parallel_sources, field_local_transport
 
   logical, save :: first_time = .true.
   logical :: solve_sigma, solve_kappa, solve_kappar, solve_visc, solve_resistivity, &
@@ -1605,6 +1610,7 @@ subroutine define_transport_coefficients()
   integer, parameter :: num_scalars = 27
   integer, dimension(num_scalars) :: temp, temp2
   vectype, dimension(dofs_per_element) :: dofs
+  vectype, allocatable :: element_dofs(:,:,:)
 
   ! transport coefficients are only calculated once in linear mode
   if((linear.eq.1).and.(.not.first_time)) return
@@ -1711,17 +1717,126 @@ subroutine define_transport_coefficients()
   
   ! Calculate RHS
   numelms = local_elements()
-!!$OMP PARALLEL DO &
-!!$OMP& PRIVATE(dofs)
+
+  ! Profile-backed resistivity models initialize a shared spline; retain
+  ! the serial path for those and for unaudited optional source models.
+  field_local_transport = resistivity_model_thread_safe(iresfunc) .and. ivisfunc.eq.0 .and. &
+       ikappafunc.eq.0 .and. ikapparfunc.eq.0 .and. idenmfunc.eq.0 .and. &
+       ibootstrap.eq.0 .and. ipellet.eq.0 .and. ipforce.eq.0 .and. &
+       icd_source.eq.0 .and. .not.density_source .and. .not.rad_source
+  parallel_transport = field_local_transport .and. &
+       ((.not.momentum_source .and. .not.heat_source) .or. &
+       (iread_heatsource.eq.0 .and. iheat_sink.eq.0))
+  ! Unsupported sources retain serial evaluation and insertion.
+  parallel_resistivity = field_local_transport .and. .not.parallel_transport .and. get_init_threads().gt.1
+  ! Under the current guards this is false: if both source flags are zero,
+  ! field_local_transport would already select parallel_transport.
+  ! Profile-backed heating and the heat sink remain in the serial loop.
+  parallel_sources = parallel_resistivity .and. iread_heatsource.eq.0 .and. iheat_sink.eq.0
+  call nvtx_push('transport element assembly')
+  if(parallel_transport) then
+     allocate(element_dofs(dofs_per_element,7,numelms))
+     if(numelms.gt.0) then
+        call define_element_quadrature(1,int_pts_aux,5)
+        call define_fields(1,0,1,linear)
+     endif
+     call nvtx_push('transport element computation')
+     call blas_serial_begin()
+!$omp parallel do num_threads(get_init_threads()) schedule(static) default(shared) &
+!$omp private(itri,izone_index,izone)
+     do itri=1,numelms
+        call define_element_quadrature(itri,int_pts_aux,5)
+        call define_fields(itri,def_fields,1,linear,skip_hyper_update=.true.)
+        call get_zone_index(itri,izone_index)
+        element_dofs(:,1,itri) = resistivity_func(izone_index)
+        element_dofs(:,2,itri) = kappa_func()
+        element_dofs(:,3,itri) = kappar_func()
+        element_dofs(:,4,itri) = denm_func()
+        element_dofs(:,5,itri) = viscosity_func()
+        izone = zone_type(izone_index)
+        if(momentum_source) element_dofs(:,6,itri) = force_func(izone)
+        if(heat_source) element_dofs(:,7,itri) = q_func(izone)
+     enddo
+!$omp end parallel do
+     call blas_serial_end()
+     call nvtx_pop()
+     call nvtx_push('transport vector insertion')
+     do itri=1,numelms
+        dofs = element_dofs(:,1,itri)
+        if(.not.solve_resistivity) solve_resistivity = any(dofs.ne.0.)
+        if(solve_resistivity) &
+             call vector_insert_block(resistivity_field%vec,itri,1,dofs,VEC_ADD)
+        dofs = element_dofs(:,2,itri)
+        if(.not.solve_kappa) solve_kappa = any(dofs.ne.0.)
+        if(solve_kappa) &
+             call vector_insert_block(kappa_field%vec,itri,1,dofs,VEC_ADD)
+        dofs = element_dofs(:,3,itri)
+        if(.not.solve_kappar) solve_kappar = any(dofs.ne.0.)
+        if(solve_kappar) &
+             call vector_insert_block(kappar_field%vec,itri,1,dofs,VEC_ADD)
+        dofs = element_dofs(:,4,itri)
+        if(.not.solve_denm) solve_denm = any(dofs.ne.0.)
+        if(solve_denm) &
+             call vector_insert_block(denm_field%vec,itri,1,dofs,VEC_ADD)
+        dofs = element_dofs(:,5,itri)
+        if(.not.solve_visc) solve_visc = any(dofs.ne.0.)
+        if(solve_visc) &
+             call vector_insert_block(visc_field%vec,itri,1,dofs,VEC_ADD)
+        if(momentum_source) then
+           dofs = element_dofs(:,6,itri)
+           if(.not.solve_f) solve_f = any(dofs.ne.0.)
+           if(solve_f) call vector_insert_block(Fphi_field%vec,itri,1,dofs,VEC_ADD)
+        endif
+        if(heat_source) then
+           dofs = element_dofs(:,7,itri)
+           if(.not.solve_q) solve_q = any(dofs.ne.0.)
+           if(solve_q) call vector_insert_block(Q_field%vec,itri,1,dofs,VEC_ADD)
+        endif
+     enddo
+     call nvtx_pop()
+     deallocate(element_dofs)
+  else
+  if(parallel_resistivity) then
+     allocate(element_dofs(dofs_per_element,3,numelms))
+     if(numelms.gt.0) then
+        call define_element_quadrature(1,int_pts_aux,5)
+        call define_fields(1,0,1,linear)
+     endif
+     call nvtx_push('resistivity element computation')
+     call blas_serial_begin()
+!$omp parallel do num_threads(get_init_threads()) schedule(static) default(shared) &
+!$omp private(itri,izone_index,izone)
+     do itri=1,numelms
+        call define_element_quadrature(itri,int_pts_aux,5)
+        call define_fields(itri,def_fields,1,linear,skip_hyper_update=.true.)
+        call get_zone_index(itri,izone_index)
+        element_dofs(:,1,itri) = resistivity_func(izone_index)
+        if(parallel_sources) then
+           izone = zone_type(izone_index)
+           if(momentum_source) element_dofs(:,2,itri) = force_func(izone)
+           if(heat_source) element_dofs(:,3,itri) = q_func(izone)
+        endif
+     enddo
+!$omp end parallel do
+     call blas_serial_end()
+     call nvtx_pop()
+  endif
+  call nvtx_push('transport serial element loop')
   do itri=1,numelms
 
+     call nvtx_push('transport serial field setup')
      call define_element_quadrature(itri, int_pts_aux, 5)
      call define_fields(itri, def_fields, 1, linear)
+     call nvtx_pop()
 
      call get_zone_index(itri, izone_index)
      izone = zone_type(izone_index)
 
-     dofs = resistivity_func(izone_index)
+     if(parallel_resistivity) then
+        dofs = element_dofs(:,1,itri)
+     else
+        dofs = resistivity_func(izone_index)
+     endif
      if(.not.solve_resistivity) solve_resistivity = any(dofs.ne.0.)
 
 !!$OMP CRITICAL
@@ -1768,7 +1883,13 @@ subroutine define_transport_coefficients()
 !!$OMP END CRITICAL
 
      if(momentum_source) then 
-        dofs = force_func(izone)
+        call nvtx_push('transport momentum source computation')
+        if(parallel_sources) then
+           dofs = element_dofs(:,2,itri)
+        else
+           dofs = force_func(izone)
+        endif
+        call nvtx_pop()
         if(.not.solve_f) solve_f = any(dofs.ne.0.)
 !!$OMP CRITICAL
         if(solve_f) &
@@ -1792,7 +1913,13 @@ subroutine define_transport_coefficients()
      end if
 
      if(heat_source) then
-        dofs = q_func(izone)
+        call nvtx_push('transport heat source computation')
+        if(parallel_sources) then
+           dofs = element_dofs(:,3,itri)
+        else
+           dofs = q_func(izone)
+        endif
+        call nvtx_pop()
         if(.not.solve_q) solve_q = any(dofs.ne.0.)
 !!$OMP CRITICAL
         if(solve_q) &
@@ -1940,7 +2067,10 @@ subroutine define_transport_coefficients()
    endif
 
   end do
-!!$OMP END PARALLEL DO
+  call nvtx_pop()
+  if(parallel_resistivity) deallocate(element_dofs)
+  endif
+  call nvtx_pop()
 
 
   ! Solve all the variables that have been defined
@@ -2013,6 +2143,7 @@ subroutine define_transport_coefficients()
 
   if(myrank.eq.0 .and. iprint.ge.1) print *, ' solving...'
 
+  call nvtx_push('transport coefficient solves')
   if(solve_resistivity) then
      if(myrank.eq.0 .and. iprint.ge.1) print *, '  resistivity'
      call newvar_solve(resistivity_field%vec, mass_mat_lhs)
@@ -2151,6 +2282,7 @@ subroutine define_transport_coefficients()
    if(myrank.eq.0 .and. iprint.ge.1) print *, '  Jbs_invAspectRatio'
    call newvar_solve(Jbs_invAspectRatio_field%vec, mass_mat_lhs)
   endif
+  call nvtx_pop()
   ! the "compressible" viscosity is the same as the "incompressible"
   ! viscosity up to a constant
   visc_c_field = visc_field

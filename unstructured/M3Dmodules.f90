@@ -819,12 +819,19 @@ end module sparse
 
 !cjomp
 module m3dc1_omp
-#ifdef _OPENMP
+  use m3dc1_thread_config
   implicit none
-
-  include 'omp_lib.h'
-  integer :: ithread, nthreads
-#endif
+contains
+  pure logical function resistivity_model_thread_safe(model)
+    integer, intent(in) :: model
+    ! 10 and 11 lazily initialize a shared spline and write diagnostics.
+    select case (model)
+    case (0, 1, 2, 3, 4, 5, 21)
+       resistivity_model_thread_safe = .true.
+    case default
+       resistivity_model_thread_safe = .false.
+    end select
+  end function resistivity_model_thread_safe
 end module m3dc1_omp
 
 !cj velocity equation profiling

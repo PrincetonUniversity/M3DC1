@@ -707,6 +707,7 @@ subroutine init_particles(lrestart, ierr)
 end subroutine init_particles
 
 subroutine advance_particles(tinc)
+  use nvtx_ranges, only: nvtx_push, nvtx_pop
   use mpi
    use basic  !For MPI variables
    use omp_lib
@@ -750,7 +751,9 @@ subroutine advance_particles(tinc)
       if (hostrank == ncols-1) endy = ipart_end
 #endif
 #ifndef _OPENACC
-!$omp parallel do default(none) shared(pdata,tinc,nparticles,starty,endy,psubsteps,istep) PRIVATE(ierr)
+      call nvtx_push('OpenMP runaway_advection / advance_particles')
+!$omp parallel do default(none) shared(pdata,tinc,nparticles,starty,endy,psubsteps,istep, &
+!$omp& ipart_begin,ipart_end,hostrank,ncols) PRIVATE(ierr)
 #endif
 !$acc parallel loop present(pdata(starty:endy))
       !do ipart = starty, endy
@@ -765,6 +768,7 @@ subroutine advance_particles(tinc)
       end do!ielm
 #ifndef _OPENACC
 !$OMP END PARALLEL do
+      call nvtx_pop()
 #endif
    end do
 #ifdef _OPENACC

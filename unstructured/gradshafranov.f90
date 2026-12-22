@@ -1,3 +1,5 @@
+! Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+
 module gradshafranov
 
   use field
@@ -76,6 +78,7 @@ subroutine gradshafranov_init()
   use basic
   use arrays
   use diagnostics
+  use nvtx_ranges
 
   implicit none
 
@@ -102,7 +105,9 @@ subroutine gradshafranov_init()
   endif
 
   if(myrank.eq.0 .and. itimer.eq.1) call second(tstart)
+  call nvtx_push('GS timed section')
   if(igs.ne.0) call gradshafranov_solve()
+  call nvtx_pop()
   if(myrank.eq.0 .and. itimer.eq.1) then 
      call second(tend)
      t_gs = tend - tstart
@@ -1144,6 +1149,7 @@ subroutine gradshafranov_solve
   use mpi
 
   use math
+  use m3dc1_omp
   use mesh_mod
   use basic
   use arrays
@@ -1154,6 +1160,7 @@ subroutine gradshafranov_solve
   use matrix_mod
   use boundary_conditions
   use model
+  use nvtx_ranges
 
   implicit none
 
@@ -1163,6 +1170,7 @@ subroutine gradshafranov_solve
   type(matrix_type) :: gs_matrix
 
   integer :: itri, i, ier, itnum, ibound, izone
+
   integer :: numelms, numnodes
   real :: feedfac
 
@@ -1170,6 +1178,8 @@ subroutine gradshafranov_solve
 
   vectype :: tf, tf2
   vectype, dimension(dofs_per_element,dofs_per_element) :: temp
+  vectype, allocatable :: post_element_dofs(:,:,:)
+  vectype, allocatable :: post_temperature_dofs(:,:,:)
 
   real :: crit_v, max_v
   real :: norm_1, norm_2, dnorm
@@ -1179,6 +1189,7 @@ subroutine gradshafranov_solve
 !!$  real :: n(2,3)
 !!$  integer :: iedge, idim(3)
 
+  call nvtx_push('Grad-Shafranov solve')
   if(myrank.eq.0 .and. iprint.gt.0) &
        print *, "Calculating GS- Equilibrium"
 
@@ -1215,6 +1226,7 @@ endif
 
   ! form the grad-sharfranov matrix
   ! ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  call nvtx_push('GS matrix assembly and finalize')
   if(myrank.eq.0 .and. iprint.gt.0) &
        print *, " forming the GS matrix..."
 
@@ -1271,8 +1283,11 @@ endif
 
   call boundary_gs(b2vecini_vec%vec, feedfac, gs_matrix)
   call finalize(gs_matrix)
+  call nvtx_pop()
 
+  call nvtx_push('GS profile definition')
   call define_profiles
+  call nvtx_pop()
 
   ! determine if feedback will be used
   do_feedback = .false.
@@ -1330,13 +1345,17 @@ endif
         endif
 
         if(myrank.eq.0 .and. iprint.ge.2) print *, '  applying bcs'
+        call nvtx_push('GS boundary conditions')
         call boundary_gs(b1vecini_vec%vec, feedfac)
+        call nvtx_pop()
         
         ! perform LU backsubstitution to get psi solution
         if(myrank.eq.0 .and. iprint.ge.2) print *, '  solving'
 
         if(myrank.eq.0 .and. iprint.ge.1) print *, 'before solve'
+        call nvtx_push('GS linear solve')
         call newsolve(gs_matrix,b1vecini_vec%vec,ier)
+        call nvtx_pop()
         if(myrank.eq.0 .and. iprint.ge.1) print *, ' after solve'
 
         if(ier.ne.0) then
@@ -1367,8 +1386,10 @@ endif
      endif
 
      ! Find new magnetic axis and lcfs
+     call nvtx_push('GS LCFS')
      call lcfs(psi_vec,iwall_is_limiter.eq.1, &
           itnum.ge.igs_start_xpoint_search)
+     call nvtx_pop()
      if(psibound.eq.psimin) then
         if(myrank.eq.0) print *, 'ERROR: psimin = psilim = ', psibound
         call safestop(4)
@@ -1386,7 +1407,9 @@ endif
      if(itnum.gt.1) then
         ! Calculate error in new solution
         if(myrank.eq.0 .and. iprint.ge.2) print *, '  calculating error'
+        call nvtx_push('GS error calculation')
         call calculate_error(error,error2,b1vecini_vec)
+        call nvtx_pop()
         if(constraint) error = error3
 
         if(myrank.eq.0 .and. iprint.ge.1) then
@@ -1406,12 +1429,19 @@ endif
     endif
      ! calculate gammas to constrain current, etc.
      if(myrank.eq.0 .and. iprint.ge.2) print *, '  calculating gammas'
+     call nvtx_push('GS gamma calculation')
      call calculate_gamma(gamma2,gamma3,gamma4)
+     call nvtx_pop()
      if(myrank.eq.0 .and. iprint.ge.2) print *, "gamma2,gamma3,gamma4", gamma2,gamma3,gamma4
      ! do feedback
-     if(do_feedback .or. do_feedback_x) call coil_feedback(itnum)
+     if(do_feedback .or. do_feedback_x) then
+        call nvtx_push('GS coil feedback')
+        call coil_feedback(itnum)
+        call nvtx_pop()
+     endif
 
      ! Define RHS vector
+     call nvtx_push('GS RHS assembly')
      b2vecini_vec = fun1_vec
      if(gamma2.ne.0.) then
         b1vecini_vec = fun2_vec
@@ -1430,9 +1460,11 @@ endif
      endif
      call mult(b2vecini_vec, -1.)
      call matvecmult(mass_mat_rhs%mat, b2vecini_vec%vec, b1vecini_vec%vec)
+     call nvtx_pop()
     
   end do mainloop
 
+  call nvtx_push('GS post iteration fields')
   ! do feedback
   if(do_feedback) call write_feedback('current.dat.out')
 
@@ -1475,9 +1507,20 @@ endif
 !  if(irot.eq.-1) call calc_omega_profile
 
   if(myrank.eq.0 .and. iprint.ge.2) print *, '  populating'
+  allocate(post_element_dofs(dofs_per_element,4,numelms))
+
+  if(numelms.gt.0) then
+     call define_element_quadrature(1,int_pts_main,int_tor)
+     call define_fields(1,0,1,0)
+  endif
+  call nvtx_push('GS equilibrium field assembly')
+  call nvtx_push('GS post-field element computation')
+  call blas_serial_begin()
+!$omp parallel do num_threads(get_init_threads()) schedule(static) default(shared) &
+!$omp private(itri,i,izone,tf,temp)
   do itri=1,numelms
      call define_element_quadrature(itri, int_pts_main, int_tor)
-     call define_fields(itri, 0, 1, 0)
+     call define_fields(itri, 0, 1, 0, skip_hyper_update=.true.)
      
      call eval_ops(itri, psi_vec, ps079)
      if(icsubtract.eq.1) then 
@@ -1504,16 +1547,28 @@ endif
      temp(:,2) = intx2(mu79(:,:,OP_1),temp79b)
      temp(:,3) = intx2(mu79(:,:,OP_1),temp79c)
      if(irot.ne.0) temp(:,4) = intx2(mu79(:,:,OP_1),temp79d)
-     call vector_insert_block(b1vecini_vec%vec,itri,1,temp(:,1),VEC_ADD)
-     call vector_insert_block(b2vecini_vec%vec,itri,1,temp(:,2),VEC_ADD)
-     call vector_insert_block(b3vecini_vec%vec,itri,1,temp(:,3),VEC_ADD)
+     post_element_dofs(:,1:3,itri) = temp(:,1:3)
+     if(irot.ne.0) post_element_dofs(:,4,itri) = temp(:,4)
+  end do
+!$omp end parallel do
+  call blas_serial_end()
+  call nvtx_pop()
+  call nvtx_push('GS post-field vector insertion')
+  do itri=1,numelms
+     call vector_insert_block(b1vecini_vec%vec,itri,1,post_element_dofs(:,1,itri),VEC_ADD)
+     call vector_insert_block(b2vecini_vec%vec,itri,1,post_element_dofs(:,2,itri),VEC_ADD)
+     call vector_insert_block(b3vecini_vec%vec,itri,1,post_element_dofs(:,3,itri),VEC_ADD)
      if(irot.ne.0) then
-        call vector_insert_block(b4vecini_vec%vec,itri,1,temp(:,4),VEC_ADD)
+        call vector_insert_block(b4vecini_vec%vec,itri,1,post_element_dofs(:,4,itri),VEC_ADD)
      endif
   end do
+  call nvtx_pop()
+  call nvtx_pop()
+  deallocate(post_element_dofs)
 
   if(myrank.eq.0 .and. iprint.ge.2) print *, '  solving...'
 
+  call nvtx_push('GS equilibrium mass solves')
   call newvar_solve(b1vecini_vec%vec,mass_mat_lhs)
   !call mult(b1vecini_vec, 1.1)
 
@@ -1529,6 +1584,7 @@ endif
      call newvar_solve(b4vecini_vec%vec,mass_mat_lhs)
      vz_field(0) = b4vecini_vec
   endif
+  call nvtx_pop()
 
   call destroy_field(b3vecini_vec)
   if(irot.ne.0) call destroy_field(b4vecini_vec)
@@ -1687,6 +1743,7 @@ endif
 #endif
 
   ! Define pe field
+  call nvtx_push('GS electron pressure field')
   if(allocated(te_spline%y)) then
      if(myrank.eq.0 .and. iprint.ge.2) print *, '  calculating pe...'
      b1vecini_vec = 0.
@@ -1717,14 +1774,24 @@ endif
      pe_field(0) = p_field(0)
      call mult(pe_field(0), pefac)
   end if
+  call nvtx_pop()
 
   ! Define Ti and Te field
+  call nvtx_push('GS temperature fields')
   if(myrank.eq.0 .and. iprint.ge.2) print *, '  calculating Ti and Te...'
   b1vecini_vec = 0.
   b2vecini_vec = 0.
+  allocate(post_temperature_dofs(dofs_per_element,2,numelms))
+  if(numelms.gt.0) then
+     call define_element_quadrature(1,int_pts_main,int_tor)
+     call define_fields(1,0,1,0)
+  endif
+  call nvtx_push('GS temperature element computation')
+  call blas_serial_begin()
+!$omp parallel do num_threads(get_init_threads()) schedule(static) default(shared) private(itri)
   do itri=1,numelms
      call define_element_quadrature(itri, int_pts_main, int_tor)
-     call define_fields(itri, 0, 1, 0)
+     call define_fields(itri, 0, 1, 0, skip_hyper_update=.true.)
      
      call eval_ops(itri, p_field(0), p079)
      call eval_ops(itri, pe_field(0), pe079)
@@ -1733,17 +1800,27 @@ endif
      temp79a = (pe079(:,OP_1)) / (z_ion*n079(:,OP_1))
      temp79b = (p079(:,OP_1) - pe079(:,OP_1)) / n079(:,OP_1)
      
-     temp(:,1) = intx2(mu79(:,:,OP_1),temp79a)
-     temp(:,2) = intx2(mu79(:,:,OP_1),temp79b)
-     call vector_insert_block(b1vecini_vec%vec,itri,1,temp(:,1),VEC_ADD)
-     call vector_insert_block(b2vecini_vec%vec,itri,1,temp(:,2),VEC_ADD)
+     post_temperature_dofs(:,1,itri) = intx2(mu79(:,:,OP_1),temp79a)
+     post_temperature_dofs(:,2,itri) = intx2(mu79(:,:,OP_1),temp79b)
   end do
+!$omp end parallel do
+  call blas_serial_end()
+  call nvtx_pop()
+  call nvtx_push('GS temperature vector insertion')
+  do itri=1,numelms
+     call vector_insert_block(b1vecini_vec%vec,itri,1,post_temperature_dofs(:,1,itri),VEC_ADD)
+     call vector_insert_block(b2vecini_vec%vec,itri,1,post_temperature_dofs(:,2,itri),VEC_ADD)
+  end do
+  call nvtx_pop()
+  deallocate(post_temperature_dofs)
 
   call newvar_solve(b1vecini_vec%vec,mass_mat_lhs)
   te_field(0) = b1vecini_vec  
   call newvar_solve(b2vecini_vec%vec,mass_mat_lhs)
   ti_field(0) = b2vecini_vec
+  call nvtx_pop()
 
+  call nvtx_push('GS cleanup and final error')
   call finalize(field0_vec)
 
   ! free memory
@@ -1775,9 +1852,12 @@ endif
   ! calculate final error
   call calculate_gs_error(error)
   if(myrank.eq.0) print *, 'Final error in GS solution: ', error
+  call nvtx_pop()
 
   if(myrank.eq.0 .and. iprint.ge.1) print *, 'done gradshafranov_solve.'
 
+  call nvtx_pop()
+  call nvtx_pop()
 end subroutine gradshafranov_solve
 
 subroutine calculate_error(error, error2, psinew)
@@ -2347,6 +2427,8 @@ subroutine fundef2(error)
   use newvar_mod
   use m3dc1_nint
   use diagnostics
+  use m3dc1_omp
+  use nvtx_ranges
 
   implicit none
 
@@ -2354,14 +2436,18 @@ subroutine fundef2(error)
   real, intent(out) :: error
 
   integer :: i, itri, numelms, ier, iout
+
   real :: pso, psm, dpsii, norm, temp1(2), temp2(2)
   vectype, dimension(dofs_per_element) :: temp3, temp4
+  vectype, allocatable :: element_dofs(:,:,:)
+  real, allocatable :: element_norm(:), element_error(:)
       
   integer :: izone, mr
   real :: pp0, a0, ap, p, ffp0, f
   real :: psinb
 !!$  real :: w0, wp, n0, np
 
+  call nvtx_push('fundef2')
   dpsii =  1./(psibound - psimin)
 
   fun1_vec = 0.
@@ -2374,6 +2460,23 @@ subroutine fundef2(error)
   if(myrank.eq.0 .and. iprint.ge.1) print *, '  In fundef2'
 
   numelms = local_elements()
+  allocate(element_dofs(dofs_per_element,2,numelms), &
+       element_norm(numelms),element_error(numelms))
+  element_norm = 0.
+  element_error = 0.
+
+
+  ! define_fields updates shared hyperviscosity coefficients. Initialize
+  ! them once before workers compute independent element contributions.
+  if(numelms.gt.0) then
+     call define_element_quadrature(1,int_pts_main,int_tor)
+     call define_fields(1,0,1,0)
+  endif
+
+  call nvtx_push('fundef2 element computation')
+  call blas_serial_begin()
+!$omp parallel do num_threads(get_init_threads()) schedule(static) default(shared) &
+!$omp private(itri,izone,i,iout,mr,pso,psm,pp0,a0,ap,p,ffp0,f,psinb,temp3,temp4)
   do itri=1,numelms
 
      call get_zone(itri, izone)
@@ -2382,13 +2485,13 @@ subroutine fundef2(error)
      if(izone.ne.ZONE_PLASMA) then
         temp3 = 0.
         temp4 = 0.
-        call vector_insert_block(fun1_vec%vec,itri,1,temp3,VEC_ADD)
-        call vector_insert_block(fun4_vec%vec,itri,1,temp4,VEC_ADD)
+        element_dofs(:,1,itri) = temp3
+        element_dofs(:,2,itri) = temp4
         cycle
      end if
 
      call define_element_quadrature(itri, int_pts_main, int_tor)
-     call define_fields(itri, 0, 1, 0)
+     call define_fields(itri, 0, 1, 0, skip_hyper_update=.true.)
 
      call eval_ops(itri, psi_vec, ps079)
      if(icsubtract.eq.1) then 
@@ -2468,20 +2571,36 @@ subroutine fundef2(error)
      temp3 = intx3(mu79(:,:,OP_1),r_79,temp79a)
      temp4 = intx3(mu79(:,:,OP_1),ri_79,temp79b)
      
-     call vector_insert_block(fun1_vec%vec,itri,1,temp3,VEC_ADD)
-     call vector_insert_block(fun4_vec%vec,itri,1,temp4,VEC_ADD)
+     element_dofs(:,1,itri) = temp3
+     element_dofs(:,2,itri) = temp4
      
      ! Del*[psi] + R^2 p' + FF' = 0 
      temp79c = ps079(:,OP_GS) + r2_79*temp79a + temp79b
      
-     norm = norm + abs(int2(ri_79,ps079(:,OP_GS)))
-     error = error + abs(int2(ri_79,temp79c))
+     element_norm(itri) = abs(int2(ri_79,ps079(:,OP_GS)))
+     element_error(itri) = abs(int2(ri_79,temp79c))
   end do
+!$omp end parallel do
+  call blas_serial_end()
+  call nvtx_pop()
+
+  call nvtx_push('fundef2 vector insertion')
+  do itri=1,numelms
+     call vector_insert_block(fun1_vec%vec,itri,1,element_dofs(:,1,itri),VEC_ADD)
+     call vector_insert_block(fun4_vec%vec,itri,1,element_dofs(:,2,itri),VEC_ADD)
+     norm = norm + element_norm(itri)
+     error = error + element_error(itri)
+  enddo
+  call nvtx_pop()
+  deallocate(element_dofs,element_norm,element_error)
 
   if(myrank.eq.0 .and. iprint.ge.1) print *, '    solving...'
+  call nvtx_push('fundef2 mass solves')
   call newvar_solve(fun1_vec%vec, mass_mat_lhs)
   call newvar_solve(fun4_vec%vec, mass_mat_lhs)
+  call nvtx_pop()
 
+  call nvtx_push('fundef2 error reduction')
   if(maxrank.gt.1) then
      temp1(1) = norm
      temp1(2) = error
@@ -2491,8 +2610,10 @@ subroutine fundef2(error)
      error    = temp2(2)
   end if
   error = error / norm
+  call nvtx_pop()
 
   if(myrank.eq.0 .and. iprint.ge.1) print *, '   Done fundef2'
+  call nvtx_pop()
 end subroutine fundef2
 
 subroutine readpgfiles
@@ -2845,8 +2966,10 @@ end subroutine readpgfiles
  ! calculates the fractional error in the GS solution
  !=============================================================
  subroutine calculate_gs_error(error)
+  use nvtx_ranges, only: nvtx_push, nvtx_pop
    use mpi
    use basic
+   use m3dc1_omp
    use m3dc1_nint
    
    implicit none
@@ -2856,6 +2979,7 @@ end subroutine readpgfiles
    
    real :: norm, temp1(2), temp2(2)
    integer :: itri, nelms, def_fields, ier, ieqs_temp, izone
+
    
    norm = 0.
    error = 0.
@@ -2870,9 +2994,18 @@ end subroutine readpgfiles
    endif
 
    nelms = local_elements()
+
+   if(nelms.gt.0) then
+      call define_element_quadrature(1,int_pts_diag,int_tor)
+      call define_fields(1,0,0,1)
+   endif
+   call blas_serial_begin()
+   call nvtx_push('OpenMP gradshafranov / calculate_gs_error')
+!$omp parallel do num_threads(get_init_threads()) schedule(static) default(shared) &
+!$omp private(itri,izone) reduction(+:norm,error)
    do itri=1, nelms
       call define_element_quadrature(itri, int_pts_diag, int_tor)
-      call define_fields(itri, def_fields, 0, 1)
+      call define_fields(itri, def_fields, 0, 1, skip_hyper_update=.true.)
       
       call get_zone(itri, izone)
 
@@ -2897,6 +3030,9 @@ end subroutine readpgfiles
       norm = norm + abs(int2(ri_79,temp79a))
       error = error + abs(int2(ri_79,temp79e))
    end do
+!$omp end parallel do
+   call nvtx_pop()
+   call blas_serial_end()
 
    eqsubtract = ieqs_temp
 

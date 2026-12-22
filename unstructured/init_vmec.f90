@@ -1,3 +1,5 @@
+! Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+
 ! This module sets up initial conditions using VMEC data
 module init_vmec 
   use mesh_mod
@@ -15,6 +17,12 @@ module init_vmec
   type(spline1d), private :: press_ext_spline        ! pressure
   type(spline1d), private :: presf_spline      ! total pressure
 #ifdef USEST
+  type, private :: vmec_element_values
+    vectype :: mat(dofs_per_element,dofs_per_element,2,2)
+    vectype :: rhs(dofs_per_element,2)
+    vectype :: pressure(dofs_per_element), density(dofs_per_element)
+    vectype :: temperature(dofs_per_element), toroidal_field(dofs_per_element)
+  end type vmec_element_values
  
 contains
 
@@ -25,6 +33,8 @@ contains
     use boundary_conditions
     use init_common
     use read_ascii
+    use m3dc1_omp
+    use nvtx_ranges
 
     implicit none
 
@@ -33,15 +43,17 @@ contains
     type(vector_type) :: fppsi_vec
     type(field_type) :: psi_f, bf_f, bfp_f, bz_f, den_f, te_f, pexternal_f
     type(field_type) :: p_f 
-    integer :: itri, numelms, ifpbound, ier, ipsibound, ipsifpbound, i, k, k1
-    integer :: inode(nodes_per_element)
-    vectype, dimension(dofs_per_element) :: dofs
+    integer :: itri, numelms, ifpbound, ier, ipsibound, ipsifpbound, i, k1
+    integer :: ibegin, iend, islot, batch_size
+
+    real :: hyper_fac, compute_wall, insert_wall, wall_start
     vectype, dimension(dofs_per_element,dofs_per_element,2,2) :: temp
-    vectype, dimension(dofs_per_element,2) :: temp2
+    type(vmec_element_values), allocatable :: element_values(:)
     real :: fzero
     real, allocatable :: xvals(:), yvals(:)
     integer :: nvals
 
+    call nvtx_push('VMEC setup and field creation')
     ! normalize pressure
     presf = presf*pi*40/b0_norm**2
     ! 1D spline for pressure
@@ -102,6 +114,7 @@ contains
 
     call set_matrix_index(br_mat, br_mat_index)
     call create_mat(br_mat, 2, 2, icomplex, 1)
+    call nvtx_pop()
 
     ! boundary condition on psi, g, and f
     !ipsifpbound = BOUNDARY_NONE
@@ -113,80 +126,95 @@ contains
 
     numelms = local_elements()
 
-    do itri=1,numelms
-
-      call define_element_quadrature(itri,int_pts_main,int_pts_tor)
-      call define_fields(itri,0,1,0)
-      !vmec_fields(x, phi, z, br, bphi, bz, p, den,temper)
-      do k=1,MAX_PTS
-       call vmec_fields(xl_79(k), phi_79(k), zl_79(k), temp79a(k), &
-            temp79b(k), temp79c(k), temp79d(k), temp79e(k), temp79f(k))
-      enddo
-      ! fp equation
-      temp(:,:,1,1) = &
-          -intxx2(mu79(:,:,OP_DR),nu79(:,:,OP_DR)) &
-          -intxx2(mu79(:,:,OP_DZ),nu79(:,:,OP_DZ)) &
-          + regular*intxx3(mu79(:,:,OP_1),nu79(:,:,OP_1),ri2_79)
-      temp(:,:,1,2) = intxx3(mu79(:,:,OP_DZ),nu79(:,:,OP_DR),ri_79) &
-                    - intxx3(mu79(:,:,OP_DR),nu79(:,:,OP_DZ),ri_79)
-      temp2(:,1) = intx2(mu79(:,:,OP_DR),temp79a) &
-                 + intx2(mu79(:,:,OP_DZ),temp79c) 
-
-      ! psi equation
-      temp(:,:,2,1) = -intxx3(mu79(:,:,OP_DZ),nu79(:,:,OP_DR),ri_79) &
-                      +intxx3(mu79(:,:,OP_DR),nu79(:,:,OP_DZ),ri_79) 
-      temp(:,:,2,2) = -intxx3(mu79(:,:,OP_DZ),nu79(:,:,OP_DZ),ri2_79) &
-                      -intxx3(mu79(:,:,OP_DR),nu79(:,:,OP_DR),ri2_79) &
-                      -regular*intxx3(mu79(:,:,OP_1),nu79(:,:,OP_1),ri4_79) 
-      temp2(:,2) = intx3(mu79(:,:,OP_DZ),temp79a,ri_79) &
-                 - intx3(mu79(:,:,OP_DR),temp79c,ri_79) 
-
-      call apply_boundary_mask(itri, ifpbound, temp(:,:,1,1), &
-          tags=BOUND_DOMAIN)
-      call apply_boundary_mask(itri, ifpbound, temp(:,:,1,2), &
-          tags=BOUND_DOMAIN)
-      call apply_boundary_mask(itri, ipsibound, temp(:,:,2,1), &
-          tags=BOUND_DOMAIN)
-      call apply_boundary_mask(itri, ipsibound, temp(:,:,2,2), &
-          tags=BOUND_DOMAIN)
-
-      call insert_block(br_mat, itri, 1, 1, temp(:,:,1,1), MAT_ADD)
-      call insert_block(br_mat, itri, 1, 2, temp(:,:,1,2), MAT_ADD)
-      call insert_block(br_mat, itri, 2, 1, temp(:,:,2,1), MAT_ADD)
-      call insert_block(br_mat, itri, 2, 2, temp(:,:,2,2), MAT_ADD)
-
-      call vector_insert_block(fppsi_vec, itri, 1, temp2(:,1), MAT_ADD)
-      call vector_insert_block(fppsi_vec, itri, 2, temp2(:,2), MAT_ADD)
-
-      ! pressure p
-      if(iread_p.eq.21) then 
-        dofs = intx2(mu79(:,:,OP_1),temp79d)
-        call vector_insert_block(pexternal_f%vec, itri, 1, dofs, VEC_ADD)
+    if(get_init_threads().gt.1) then
+      ! define_fields refreshes these rank-wide values on every element.
+      if(ihypdx.eq.0) then
+        hyper_fac = 1.
       else
-        dofs = intx2(mu79(:,:,OP_1),temp79d)
-        call vector_insert_block(p_f%vec, itri, 1, dofs, VEC_ADD)
-      end if
+        hyper_fac = deex**ihypdx
+      endif
+      hypf = hyper*hyper_fac
+      hypi = hyperi*hyper_fac
+      hypv = hyperv*hyper_fac
+      hypc = hyperc*hyper_fac
+      hypp = hyperp*hyper_fac
+      call blas_serial_begin()
+    endif
 
-      ! density n 
-      if(iread_ne.eq.21) then 
-        dofs = intx2(mu79(:,:,OP_1),temp79e)
-        call vector_insert_block(den_f%vec, itri, 1, dofs, VEC_ADD)
-      end if
+    batch_size = max(1,min(numelms,element_batch_capacity))
+    allocate(element_values(batch_size))
+    compute_wall = 0.
+    insert_wall = 0.
+    call nvtx_push('VMEC batched element assembly')
+    do ibegin=1,numelms,batch_size
+      iend = min(numelms,ibegin+batch_size-1)
+      if(myrank.eq.0 .and. itimer.eq.1) wall_start = vmec_wall_time()
+      call nvtx_push('VMEC element computation')
+!$omp parallel do if(get_init_threads().gt.1) num_threads(get_init_threads()) &
+!$omp schedule(dynamic,1) default(shared) private(itri,islot)
+      do itri=ibegin,iend
+        islot = itri-ibegin+1
+        call vmec_compute_element(itri,get_init_threads().gt.1,element_values(islot))
+      enddo
+!$omp end parallel do
+      call nvtx_pop()
+      if(myrank.eq.0 .and. itimer.eq.1) then
+        compute_wall = compute_wall + vmec_wall_time()-wall_start
+        wall_start = vmec_wall_time()
+      endif
 
-      ! temperature te ti 
-      if(iread_te.eq.21) then 
-        dofs = intx2(mu79(:,:,OP_1),temp79f)
-        call vector_insert_block(te_f%vec, itri, 1, dofs, VEC_ADD)
-      end if
+      ! Apply boundary masks and insert blocks in the original element order.
+      call nvtx_push('VMEC element insertion')
+      do itri=ibegin,iend
+        islot = itri-ibegin+1
+        temp = element_values(islot)%mat
+        call apply_boundary_mask(itri, ifpbound, temp(:,:,1,1), &
+             tags=BOUND_DOMAIN)
+        call apply_boundary_mask(itri, ifpbound, temp(:,:,1,2), &
+             tags=BOUND_DOMAIN)
+        call apply_boundary_mask(itri, ipsibound, temp(:,:,2,1), &
+             tags=BOUND_DOMAIN)
+        call apply_boundary_mask(itri, ipsibound, temp(:,:,2,2), &
+             tags=BOUND_DOMAIN)
 
-
-      ! F = R*B_phi 
-      dofs = intx3(mu79(:,:,OP_1),temp79b,r_79) 
-      call vector_insert_block(bz_f%vec, itri, 1, dofs, VEC_ADD)
-      call vector_insert_block(bf_f%vec, itri, 1, dofs, VEC_ADD)
-    end do
+        call insert_block(br_mat,itri,1,1,temp(:,:,1,1),MAT_ADD)
+        call insert_block(br_mat,itri,1,2,temp(:,:,1,2),MAT_ADD)
+        call insert_block(br_mat,itri,2,1,temp(:,:,2,1),MAT_ADD)
+        call insert_block(br_mat,itri,2,2,temp(:,:,2,2),MAT_ADD)
+        call vector_insert_block(fppsi_vec,itri,1, &
+             element_values(islot)%rhs(:,1),MAT_ADD)
+        call vector_insert_block(fppsi_vec,itri,2, &
+             element_values(islot)%rhs(:,2),MAT_ADD)
+        if(iread_p.eq.21) then
+          call vector_insert_block(pexternal_f%vec,itri,1, &
+               element_values(islot)%pressure,VEC_ADD)
+        else
+          call vector_insert_block(p_f%vec,itri,1, &
+               element_values(islot)%pressure,VEC_ADD)
+        endif
+        if(iread_ne.eq.21) call vector_insert_block(den_f%vec,itri,1, &
+             element_values(islot)%density,VEC_ADD)
+        if(iread_te.eq.21) call vector_insert_block(te_f%vec,itri,1, &
+             element_values(islot)%temperature,VEC_ADD)
+        call vector_insert_block(bz_f%vec,itri,1, &
+             element_values(islot)%toroidal_field,VEC_ADD)
+        call vector_insert_block(bf_f%vec,itri,1, &
+             element_values(islot)%toroidal_field,VEC_ADD)
+      enddo
+      call nvtx_pop()
+      if(myrank.eq.0 .and. itimer.eq.1) &
+           insert_wall = insert_wall + vmec_wall_time()-wall_start
+    enddo
+    deallocate(element_values)
+    call nvtx_pop()
+    if(get_init_threads().gt.1) call blas_serial_end()
+    if(myrank.eq.0 .and. itimer.eq.1) then
+      print *, '  VMEC ELEMENT COMPUTE WALL ', compute_wall
+      print *, '  VMEC ELEMENT INSERT WALL ', insert_wall
+    endif
 
     if(myrank.eq.0 .and. iprint.ge.2) print *, "Solving fp & psi..."
+    call nvtx_push('VMEC shared sum boundary finalize')
     call sum_shared(fppsi_vec)
     if(iread_p.eq.21) then 
         call boundary_vmec(fppsi_vec,br_mat,pexternal_f)
@@ -194,12 +222,16 @@ contains
         call boundary_vmec(fppsi_vec,br_mat,p_f)
     end if
     call finalize(br_mat)
+    call nvtx_pop()
+    call nvtx_push('VMEC coupled field solve')
     call newsolve(br_mat,fppsi_vec,ier)
+    call nvtx_pop()
     if(myrank.eq.0 .and. iprint.ge.2) print *, "Solving psi: ier = ", ier
 
     bfp_field(0) = bfp_f 
     psi_field(0) = psi_f
 
+    call nvtx_push('VMEC field mass solves')
     if(iread_ne.eq.21) then
       if(myrank.eq.0 .and. iprint.ge.2) print *, "Solving den..."
       call newvar_solve(den_f%vec,mass_mat_lhs)
@@ -232,10 +264,12 @@ contains
     if(myrank.eq.0 .and. iprint.ge.2) print *, "Solving bz & bf..."
     call newvar_solve(bz_f%vec,mass_mat_lhs)
     call newvar_solve(bf_f%vec,bf_mat_lhs)
+    call nvtx_pop()
 
     bz_field(0) = bz_f
     bf_field(0) = bf_f
 
+    call nvtx_push('VMEC field cleanup')
     call destroy_field(p_f)
     call destroy_field(bf_f)
     call destroy_field(bz_f)
@@ -253,10 +287,56 @@ contains
     end if
     call destroy_vector(fppsi_vec)
     call destroy_mat(br_mat)
+    call nvtx_pop()
 
     call init_perturbations
 
   end subroutine vmec_init
+
+  subroutine vmec_compute_element(itri,skip_hyper_update,values)
+    use m3dc1_nint
+    implicit none
+    integer, intent(in) :: itri
+    logical, intent(in) :: skip_hyper_update
+    type(vmec_element_values), intent(out) :: values
+    integer :: k
+
+    call define_element_quadrature(itri,int_pts_main,int_pts_tor)
+    call define_fields(itri,0,1,0,skip_hyper_update=skip_hyper_update)
+    do k=1,MAX_PTS
+      call vmec_fields(xl_79(k),phi_79(k),zl_79(k),temp79a(k), &
+           temp79b(k),temp79c(k),temp79d(k),temp79e(k),temp79f(k))
+    enddo
+
+    values%mat(:,:,1,1) = &
+         -intxx2(mu79(:,:,OP_DR),nu79(:,:,OP_DR)) &
+         -intxx2(mu79(:,:,OP_DZ),nu79(:,:,OP_DZ)) &
+         +regular*intxx3(mu79(:,:,OP_1),nu79(:,:,OP_1),ri2_79)
+    values%mat(:,:,1,2) = intxx3(mu79(:,:,OP_DZ),nu79(:,:,OP_DR),ri_79) &
+         -intxx3(mu79(:,:,OP_DR),nu79(:,:,OP_DZ),ri_79)
+    values%rhs(:,1) = intx2(mu79(:,:,OP_DR),temp79a) &
+         +intx2(mu79(:,:,OP_DZ),temp79c)
+
+    values%mat(:,:,2,1) = -intxx3(mu79(:,:,OP_DZ),nu79(:,:,OP_DR),ri_79) &
+         +intxx3(mu79(:,:,OP_DR),nu79(:,:,OP_DZ),ri_79)
+    values%mat(:,:,2,2) = -intxx3(mu79(:,:,OP_DZ),nu79(:,:,OP_DZ),ri2_79) &
+         -intxx3(mu79(:,:,OP_DR),nu79(:,:,OP_DR),ri2_79) &
+         -regular*intxx3(mu79(:,:,OP_1),nu79(:,:,OP_1),ri4_79)
+    values%rhs(:,2) = intx3(mu79(:,:,OP_DZ),temp79a,ri_79) &
+         -intx3(mu79(:,:,OP_DR),temp79c,ri_79)
+
+    values%pressure = intx2(mu79(:,:,OP_1),temp79d)
+    if(iread_ne.eq.21) values%density = intx2(mu79(:,:,OP_1),temp79e)
+    if(iread_te.eq.21) values%temperature = intx2(mu79(:,:,OP_1),temp79f)
+    values%toroidal_field = intx3(mu79(:,:,OP_1),temp79b,r_79)
+  end subroutine vmec_compute_element
+
+  real function vmec_wall_time()
+    implicit none
+    integer(kind=8) :: count, rate
+    call system_clock(count,rate)
+    vmec_wall_time = real(count)/real(rate)
+  end function vmec_wall_time
 
   subroutine boundary_vmec(rhs, mat, vec)
     use vector_mod

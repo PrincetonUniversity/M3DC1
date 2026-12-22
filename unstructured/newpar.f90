@@ -1,3 +1,5 @@
+! Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+
 Program Reducedquintic
 
 !   Ref:  [1] Strang and Fix, An Analysis of the Finite Element Method, page 83
@@ -30,6 +32,7 @@ Program Reducedquintic
   use hypervisc
   use runaway_advection
   use signal_handler
+  use nvtx_ranges
 #ifdef _OPENACC
   use openacc
 #endif
@@ -39,6 +42,7 @@ Program Reducedquintic
 
   integer :: ier, i, adapt_flag
   real :: tstart, tend, dtsave, t_solve, t_compute, t0, t1, t_init
+  real :: phase_wall_start, phase_wall_end, step_wall_start
   character*10 :: datec, timec
   character*256 :: arg, solveroption_filename
   integer :: ip
@@ -76,6 +80,10 @@ Program Reducedquintic
      print *,'Error in MPI_Comm_size:',ier
      call safestop(1)
   endif
+
+  call initialize_thread_config()
+  ! Keep the default team serial when initialization uses an explicit override.
+  call configure_default_threads()
 
 #ifdef _OPENACC
   num_devices = acc_get_num_devices(acc_device_nvidia)
@@ -122,24 +130,26 @@ Program Reducedquintic
   ! OPENMP information
 #ifdef _OPENMP
 !$OMP PARALLEL
-     !total number of threads in the group
-     nthreads=OMP_GET_NUM_THREADS()
-     !id of this thread in the group
-     ithread=OMP_GET_THREAD_NUM()
      if(myrank.eq.0) &
-     write(*,1004) myrank,ithread,nthreads
+     write(*,1004) myrank,get_thread_id(),get_team_size()
 1004 format("rank",1x,i4,1x,'has OPENMP: the',1x,i4,1x,'th thread of',1x,i4,1x,'threads in this group.'/)
 !$OMP END PARALLEL
 #endif
 
+  if(myrank.eq.0) call second_new(phase_wall_start)
+  call nvtx_push('solver setup')
 #ifdef USESCOREC
+  call nvtx_push('SCOREC domain initialization')
   call m3dc1_domain_init()
+  call nvtx_pop()
 #endif
 
 #ifndef M3DC1_TRILINOS
   ! Initialize PETSc
   if(myrank.eq.0) print *, 'Initializing PETSc...'
+  call nvtx_push('PETSc initialization')
   call PetscInitialize(PETSC_NULL_CHARACTER, ier)
+  call nvtx_pop()
   if (ier /= 0) then
      print *,'Error in PetscInitialize:',ier
      call safestop(1)
@@ -156,7 +166,9 @@ Program Reducedquintic
 
   ! read input file
   if(myrank.eq.0) print *, ' Reading input'
+  call nvtx_push('read input')
   call input
+  call nvtx_pop()
 
 !if using SCOREC set adapt verbosity output if iprint.ge.1
   if (iprint.ge.1) then
@@ -171,51 +183,80 @@ Program Reducedquintic
   call m3dc1_matrix_setassembleoption(imatassemble)
 #endif
 
+  call nvtx_push('load mesh')
   call load_mesh
+  call nvtx_pop()
 
+  call nvtx_push('mesh normal and curvature output')
   call print_normal_curv()
+  call nvtx_pop()
 !  call print_node_data
 !  call safestop(1)
 
   ! allocate arrays
   if(myrank.eq.0 .and. iprint.ge.1) print *, ' Allocating arrays'
+  call nvtx_push('allocate and initialize variables')
+  call nvtx_push('allocate solver arrays')
   call space(1)
+  call nvtx_pop()
 
   sparse_initialized = .true.
 
   ! initialize variables
   if(myrank.eq.0 .and. iprint.ge.1) print *, ' Initializing variables'
+  call nvtx_push('initialize solver variables')
   call init
+  call nvtx_pop()
+  call nvtx_pop()
 
   ! output info about simulation to be run
+  call nvtx_push('print simulation info')
   call print_info
+  call nvtx_pop()
 
 #ifdef USEST 
   if (igeometry.eq.1) then
      ! calculate rst & zst fields
      if(myrank.eq.0 .and. iprint.ge.1) print *, ' Calculating geometry'
+     call nvtx_push('initial geometry first solve')
      call calc_geometry 
+     call nvtx_pop()
      ! recalculate ctri such that DoFs are in physical derivatives 
      if(myrank.eq.0 .and. iprint.ge.1) print *, ' Redoing tridef'
+     call nvtx_push('initial geometry tridef')
      call tridef
+     call nvtx_pop()
      ! recalculate rst & zst fields using new ctri 
      if(myrank.eq.0 .and. iprint.ge.1) print *, ' Recalculating geometry'
+     call nvtx_push('initial geometry second solve')
      call calc_geometry 
+     call nvtx_pop()
   end if
 #endif
 
   ! create the newvar matrices
   ! ~~~~~~~~~~~~~~~~~~~~~~~~~~
   if(myrank.eq.0 .and. iprint.ge.1) print *, ' Generating newvar matrices'
+  call nvtx_push('create newvar matrices')
   call create_newvar_matrices
+  call nvtx_pop()
 
+  call nvtx_push('calculate wall distance')
   call calc_wall_dist
+  call nvtx_pop()
 
   ! Set initial conditions either from restart file
   ! or from initialization routine
   ! ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
   ! initialize output for HDF5 and C1ke
+  call nvtx_push('initialize output')
   call initialize_output ()
+  call nvtx_pop()
+  call nvtx_pop()
+  if(myrank.eq.0 .and. itimer.eq.1) then
+     call second_new(phase_wall_end)
+     print *, '  INITIAL PHASE WALL solver setup ', phase_wall_end-phase_wall_start
+  endif
  
   select case (irestart)
   case(0)
@@ -227,7 +268,14 @@ Program Reducedquintic
      time = 0.
 
      if(myrank.eq.0 .and. iprint.ge.1) print *, ' Defining initial conditions'
+     if(myrank.eq.0 .and. itimer.eq.1) call second_new(phase_wall_start)
+     call nvtx_push('initial conditions')
      call initial_conditions
+     call nvtx_pop()
+     if(myrank.eq.0 .and. itimer.eq.1) then
+        call second_new(phase_wall_end)
+        print *, '  INITIAL PHASE WALL initial conditions ', phase_wall_end-phase_wall_start
+     endif
 
      ! correct for left-handed coordinates
      if(iflip.eq.1) then
@@ -284,7 +332,9 @@ Program Reducedquintic
      if(myrank.eq.0 .and. iprint.ge.1) &
           print *, " Writing simulation parameters"
      
+     call nvtx_push('write simulation parameters')
      call hdf5_write_parameters(ier)
+     call nvtx_pop()
   end if
 
 #ifdef USEPARTICLES
@@ -296,6 +346,7 @@ Program Reducedquintic
   ! output equilibrium time slice
   ! ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
   if(ntime.eq.0 .or. (ntime.eq.ntime0 .and. eqsubtract.eq.1)) then
+     call nvtx_push('write equilibrium time slice')
 
      if(eqsubtract.eq.1) then
         if(myrank.eq.0 .and. iprint.ge.2) print *, "  transport coefficients"
@@ -306,27 +357,44 @@ Program Reducedquintic
      end if
 
      call hdf5_write_time_slice(1,ier)
+     call nvtx_pop()
   end if
 
 
   ! combine the equilibrium and perturbed fields of linear=0
   ! unless eqsubtract = 1
   if(eqsubtract.eq.0) then
+     call nvtx_push('combine equilibrium fields')
      call add(field_vec, field0_vec)
      field0_vec = 0.
+     call nvtx_pop()
   endif
 
 
   ! Calculate all quantities derived from basic fields
   ! ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
   if(myrank.eq.0 .and. iprint.ge.2) print *, "  transport coefficients"
+  if(myrank.eq.0 .and. itimer.eq.1) call second_new(phase_wall_start)
+  call nvtx_push('initial derived quantities')
+  call nvtx_push('initial LCFS search')
   call find_lcfs()
+  call nvtx_pop()
+  call nvtx_push('initial transport coefficients')
   call define_transport_coefficients
+  call nvtx_pop()
+  call nvtx_push('initial auxiliary quantities')
   call derived_quantities(1)
+  call nvtx_pop()
+  call nvtx_pop()
+  if(myrank.eq.0 .and. itimer.eq.1) then
+     call second_new(phase_wall_end)
+     print *, '  INITIAL PHASE WALL derived quantities ', phase_wall_end-phase_wall_start
+  endif
 
   ! Adapt the mesh
   ! ~~~~~~~~~~~~~~
 #ifdef USESCOREC
+  call nvtx_push('initial mesh adaptation')
   ! iadapt_writevtk=1, write the initial mesh before adaptation
   if (iadapt.gt.0 .and. iadapt_writevtk .eq. 1) then
     write(mesh_file_name,"(A7,A)") 'initial', 0
@@ -339,6 +407,7 @@ Program Reducedquintic
     call adapt_by_psi
   endif
   if (iadapt .eq. 4) call adapt_by_error
+  call nvtx_pop()
 #endif
 
   if(irestart.eq.0  .or. iadapt.gt.0) then
@@ -346,10 +415,16 @@ Program Reducedquintic
   endif
 
   ! mark the fields necessary for solution transfer
-  if (ispradapt .eq. 1) call marker
+  if (ispradapt .eq. 1) then
+     call nvtx_push('mark solution transfer fields')
+     call marker
+     call nvtx_pop()
+  endif
   
   if(myrank.eq.0 .and. iprint.ge.1) print *, ' Initializing timestep'
+  call nvtx_push('initialize timestep')
   call initialize_timestep
+  call nvtx_pop()
 
 #ifdef USEPARTICLES
   if (kinetic.eq.1) then
@@ -360,7 +435,14 @@ Program Reducedquintic
   if ((irunaway.ge.1).and.(ra_characteristics.eq.1)) call runaway_advection_initialize
 
   ! output initial conditions
+  if(myrank.eq.0 .and. itimer.eq.1) call second_new(phase_wall_start)
+  call nvtx_push('initial output')
   call output
+  call nvtx_pop()
+  if(myrank.eq.0 .and. itimer.eq.1) then
+     call second_new(phase_wall_end)
+     print *, '  INITIAL PHASE WALL initial output ', phase_wall_end-phase_wall_start
+  endif
 
   if(myrank.eq.0) then
           call second(t1)
@@ -378,6 +460,7 @@ Program Reducedquintic
   do ntime=ntime+1,ntimemax
 
      if(myrank.eq.0) print *, 'TIME STEP: ', ntime
+     if(myrank.eq.0 .and. itimer.eq.1) call second_new(step_wall_start)
 
      call init_hyperv_mat
 
@@ -452,7 +535,13 @@ Program Reducedquintic
 
      ! Write output
      if(myrank.eq.0 .and. iprint.ge.1) print *, " Writing output."
+     if(myrank.eq.0 .and. itimer.eq.1) call second_new(phase_wall_start)
      call output
+     if(myrank.eq.0 .and. itimer.eq.1) then
+        call second_new(phase_wall_end)
+        print *, '  TIMESTEP OUTPUT WALL ', ntime, phase_wall_end-phase_wall_start
+        print *, '  TIMESTEP TOTAL WALL ', ntime, phase_wall_end-step_wall_start
+     endif
 
     ! for now call spr adapt every 10 time steps
     if (ispradapt .eq. 1) then
@@ -741,6 +830,7 @@ end subroutine find_lcfs
 ! ======================================================================
 subroutine derived_quantities(ilin)
   use basic
+  use nvtx_ranges
   use arrays
   use newvar_mod
   use diagnostics
@@ -825,6 +915,7 @@ endif
 
   ! Define auxiliary fields
   ! ~~~~~~~~~~~~~~~~~~~~~~~
+  call nvtx_push('derived auxiliary field solves')
   if(myrank.eq.0 .and. itimer.eq.1) call second(tstart)
 
   if(itemp.eq.0 .and. (numvar.eq.3 .or. ipres.gt.0) .and. imp_temp.eq.0) then
@@ -888,13 +979,16 @@ endif
      call second(tend)
      t_aux = t_aux + tend - tstart
   endif
+  call nvtx_pop()
 
   ! calculate scalars
   ! ~~~~~~~~~~~~~~~~~
   if(icalc_scalars.eq.1 .and. ilin.eq.1) then
      if(myrank.eq.0 .and. iprint.ge.2) print *, "  scalars"
      if(myrank.eq.0 .and. itimer.eq.1) call second(tstart)
-     call calculate_scalars
+     call nvtx_push('derived scalar diagnostics')
+     call calculate_scalars()
+     call nvtx_pop()
      if(myrank.eq.0 .and. itimer.eq.1) then
         call second(tend)
         t_sources = t_sources + tend - tstart

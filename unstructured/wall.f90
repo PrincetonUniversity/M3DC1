@@ -9,6 +9,8 @@ contains
 
   subroutine calc_wall_dist
     use basic
+    use m3dc1_omp
+    use nvtx_ranges
     use arrays
     use sparse
     use mesh_mod
@@ -21,7 +23,9 @@ contains
 
     type(matrix_type) :: wall_matrix
     integer :: itri, numelms, ibound, ier
+
     vectype, dimension(dofs_per_element, dofs_per_element) :: mat_dofs
+    vectype, allocatable :: element_mats(:,:,:)
 
     call set_matrix_index(wall_matrix, wall_mat_index)
     call create_mat(wall_matrix, 1, 1, icomplex, 1)
@@ -36,22 +40,46 @@ endif
     ibound = ior(BOUNDARY_DIRICHLET,BOUNDARY_NEUMANN)
 
     numelms = local_elements()
+    allocate(element_mats(dofs_per_element,dofs_per_element,numelms))
 
+
+    if(numelms.gt.0) then
+       call define_element_quadrature(1,int_pts_main,5)
+       call define_fields(1,0,1,0)
+    endif
+
+    call nvtx_push('wall distance element computation')
+    call blas_serial_begin()
+!$omp parallel do num_threads(get_wall_threads()) schedule(static) default(shared) &
+!$omp private(itri,mat_dofs)
     do itri=1, numelms
        call define_element_quadrature(itri,int_pts_main,5)
-       call define_fields(itri,0,1,0)
+       call define_fields(itri,0,1,0,skip_hyper_update=.true.)
 
        mat_dofs = intxx3(mu79(:,:,OP_GS),nu79(:,:,OP_GS),ri_79)
 
-       call apply_boundary_mask(itri, ibound, mat_dofs, tags=BOUND_FIRSTWALL)
-
-       call insert_block(wall_matrix, itri, 1, 1, mat_dofs, MAT_ADD)
+       element_mats(:,:,itri) = mat_dofs
     end do
+!$omp end parallel do
+    call blas_serial_end(get_wall_threads())
+    call nvtx_pop()
 
+    call nvtx_push('wall distance matrix insertion')
+    do itri=1,numelms
+       call apply_boundary_mask(itri, ibound, element_mats(:,:,itri), tags=BOUND_FIRSTWALL)
+       call insert_block(wall_matrix, itri, 1, 1, element_mats(:,:,itri), MAT_ADD)
+    enddo
+    call nvtx_pop()
+    deallocate(element_mats)
+
+    call nvtx_push('wall distance boundary and finalize')
     call boundary_wall_dist(wall_dist%vec, wall_matrix)
     call finalize(wall_matrix)
+    call nvtx_pop()
     
+    call nvtx_push('wall distance solve')
     call newsolve(wall_matrix,wall_dist%vec,ier)
+    call nvtx_pop()
 
     call destroy_mat(wall_matrix)
 
