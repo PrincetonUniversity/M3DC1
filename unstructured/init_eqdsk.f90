@@ -223,11 +223,11 @@ subroutine eqdsk_init()
      psimin = simag
 
      call gradshafranov_solve
-     call gradshafranov_per
   else
      psibound = sibry
      psimin = simag
   endif
+  call gradshafranov_per
 
   call unload_eqdsk
 
